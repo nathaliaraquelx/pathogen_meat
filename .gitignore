@@ -1,0 +1,57 @@
+# Code only: raw data and results go to Zenodo / Dataverse, not GitHub.
+
+# Sequencing reads and alignments
+*.fastq
+*.fastq.gz
+*.fq
+*.fq.gz
+*.bam
+*.bai
+*.sam
+*.cram
+*.crai
+*.vcf
+*.vcf.gz
+*.bcf
+
+# Genomes, assemblies and alignments
+*.fa
+*.fa.gz
+*.fasta
+*.fasta.gz
+*.fna
+*.fna.gz
+*.ffn
+*.faa
+*.gfa
+*.gff
+*.gbk
+*.aln
+*.paf
+*.zip
+*.tar.gz
+
+# Pipeline output folders (created in $OUT when the pipeline runs)
+data/
+01_qc/
+02_trim/
+03_assembly/
+04_graph/
+05_quast/
+06_annotation/
+07_species/
+08_safety/
+09_gtdbtk/
+10_closest/
+12_accessory/
+13_trees/
+14_amrfinder/
+15_sccmec/
+16_biofilm/
+results/
+pipeline.log
+
+# OS / editor clutter
+.DS_Store
+*.swp
+*~
