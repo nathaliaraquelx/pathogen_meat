@@ -1,0 +1,5 @@
+# Steps 9-10. GTDB-Tk also needs its reference database (see README).
+#   conda env create -f envs/gtdbtk.yml
+name: gtdbtk
+channels: [conda-forge, bioconda]
+dependencies: [gtdbtk, ncbi-datasets-cli, skani, unzip]

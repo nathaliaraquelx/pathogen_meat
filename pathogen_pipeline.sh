@@ -29,7 +29,7 @@
 #  so if it stops (error, disconnect) just run it again to continue.
 #  Everything printed is also saved in pipeline.log.
 #
-#  Needs the conda environments from the tutorial: workshop, gtdbtk, snippy,
+#  Needs the conda environments workshop, gtdbtk, snippy (files in envs/),
 #  plus ONE NEW environment "amr" for steps 9a and 9b. Create it once with:
 #
 #      conda create -n amr -c conda-forge -c bioconda ncbi-amrfinderplus staphopia-sccmec
@@ -44,21 +44,67 @@
 # ---- Settings --------------------------------------------------------------
 # One folder per isolate. Reads are found inside each folder (any *_R1*/*_1 name,
 # e.g. IPB47_S23_L001_R1_001.fastq.gz).
-SAMPLE_DIRS=( ~/ipb_batch1/IPB{1..8}/ ~/ipb_batch2/IPB{47,48}/ )
-OUT=~/pathogen_meat
-THREADS=8
-TOP_N=3                                 # closest public strains per sample
-MIN_AF=50
-UNIQUE_PCT=50                           # contig "unique" if < this % in relatives
+#
+# Every setting can also be given on the command line without editing this file:
+#   READS_DIR=~/run2/reads OUT=~/run2 bash pathogen_pipeline.sh
+# READS_DIR = a folder holding one sub-folder per isolate (as made by
+# fetch_sra_reads.sh); when set, it replaces SAMPLE_DIRS.
+if [ -n "${READS_DIR:-}" ]; then
+  READS_DIR=$(readlink -f "$READS_DIR")     # absolute, the script changes folder below
+  SAMPLE_DIRS=( "$READS_DIR"/*/ )
+else
+  SAMPLE_DIRS=( ~/ipb_batch1/IPB{1..8}/ ~/ipb_batch2/IPB{47,48}/ )
+fi
+OUT=${OUT:-~/pathogen_meat}
+THREADS=${THREADS:-8}
+TOP_N=${TOP_N:-3}                       # closest public strains per sample
+MIN_AF=${MIN_AF:-50}
+UNIQUE_PCT=${UNIQUE_PCT:-50}            # contig "unique" if < this % in relatives
 # NCBI download filter for step 10. Leave empty for all genomes of the species,
 # or use "complete" if a species has thousands of genomes.
-ASSEMBLY_LEVEL=""
+ASSEMBLY_LEVEL=${ASSEMBLY_LEVEL:-""}
 
 # ---- Start -----------------------------------------------------------------
+SCRIPT_DIR=$(dirname "$(readlink -f "$0")")
 mkdir -p $OUT && cd $OUT
 exec > >(tee -a pipeline.log) 2>&1
 echo "===== pipeline started $(date) ====="
+echo "Output folder: $(pwd)   threads: $THREADS"
 source "$(conda info --base)/etc/profile.d/conda.sh"
+
+# Stop early if a required environment or the GTDB-Tk database is missing,
+# instead of failing hours later.
+for env in workshop gtdbtk snippy; do
+  conda activate $env 2>/dev/null || { echo "ERROR: conda env '$env' not found (see envs/ and the README)"; exit 1; }
+done
+conda activate gtdbtk
+if [ ! -d "${GTDBTK_DATA_PATH:-}" ]; then
+  echo "ERROR: GTDBTK_DATA_PATH is not set to the GTDB-Tk database folder (now: '${GTDBTK_DATA_PATH:-}')."
+  echo "       Set it once with:  conda env config vars set -n gtdbtk GTDBTK_DATA_PATH=/path/to/gtdbtk_db/releaseXXX"
+  exit 1
+fi
+conda deactivate
+
+# Record software and database versions, so a later run can be compared fairly.
+mkdir -p versions
+for env in workshop gtdbtk snippy amr; do
+  conda env export -n $env --no-builds > versions/$env.yml 2>/dev/null || rm -f versions/$env.yml
+done
+{
+  echo "date: $(date)"
+  echo "pipeline commit: $(git -C "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null || echo unknown)"
+  conda activate gtdbtk
+  echo "GTDBTK_DATA_PATH: $GTDBTK_DATA_PATH"
+  echo "GTDB-Tk: $(gtdbtk --version 2>/dev/null | grep -im1 version)"
+  echo "GTDB-Tk database:"; cat "$GTDBTK_DATA_PATH"/metadata/metadata.txt 2>/dev/null | sed 's/^/  /'
+  conda activate workshop
+  echo "ABRicate databases:"; abricate --list 2>/dev/null | sed 's/^/  /'
+  if conda activate amr 2>/dev/null; then
+    echo "AMRFinderPlus:"; amrfinder --version 2>/dev/null | sed 's/^/  software /'
+    amrfinder --database_version 2>/dev/null | sed 's/^/  /'
+  fi
+  conda deactivate
+} > versions/versions.txt 2>&1
 
 
 
