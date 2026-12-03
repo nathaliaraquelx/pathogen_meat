@@ -350,10 +350,15 @@ cut -f2,3 09_gtdbtk/species.tsv | sort -u | while IFS=$'\t' read safe ncbi; do
   if [ ! -d 10_closest/refs/$safe ]; then
     echo "----- downloading NCBI genomes of $ncbi"
     level=""; [ -n "$ASSEMBLY_LEVEL" ] && level="--assembly-level $ASSEMBLY_LEVEL"
+    # download and unzip into a .part folder, renamed only when complete, so a
+    # failed download (network, full disk) is retried on the next run
+    rm -rf 10_closest/refs/$safe.zip 10_closest/refs/$safe.part
     datasets download genome taxon "$ncbi" --include genome --assembly-source GenBank \
       --mag exclude $level --filename 10_closest/refs/$safe.zip \
-      && unzip -q 10_closest/refs/$safe.zip -d 10_closest/refs/$safe \
-      && rm 10_closest/refs/$safe.zip
+      && unzip -q 10_closest/refs/$safe.zip -d 10_closest/refs/$safe.part \
+      && mv 10_closest/refs/$safe.part 10_closest/refs/$safe \
+      || echo "ERROR: download of $ncbi genomes failed - run the pipeline again (check free disk space)"
+    rm -rf 10_closest/refs/$safe.zip 10_closest/refs/$safe.part
     [ -d 10_closest/refs/$safe ] || echo "WARNING: no NCBI genomes for '$ncbi' (GTDB name may differ from NCBI)"
   fi
 done
