@@ -25,6 +25,7 @@ This repository holds the code only. Raw reads and results will be deposited sep
 | 12 | Intrinsic vs acquired check: CARD on the top N strains | ABRicate |
 | 13 | Strain-specific DNA: contigs not found in the top N strains, and their genes | minimap2, seqkit |
 | 14 | One core-SNP tree per species | snippy-core, IQ-TREE |
+| 14b | Delete downloaded NCBI genomes that are not a top hit (set `KEEP_REFS=yes` to keep them) | – |
 | 15 | Summary table, one row per isolate | – |
 
 Every step skips samples that already have output, so if a run stops (error, disconnect) you can simply run it again to continue.
@@ -71,6 +72,7 @@ Set the inputs in the **Settings** block at the top of `pathogen_pipeline.sh`, o
 | `MIN_AF` | Minimum aligned fraction (%) for skani hits | `50` |
 | `UNIQUE_PCT` | A contig is "strain-specific" if less than this % aligns to relatives | `50` |
 | `ASSEMBLY_LEVEL` | NCBI download filter, empty for all or `complete` | empty |
+| `KEEP_REFS` | `yes` keeps every downloaded NCBI genome; otherwise only each sample's top N are kept after step 14 (saves up to hundreds of GB) | `no` |
 
 ## How to run
 

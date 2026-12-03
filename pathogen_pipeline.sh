@@ -63,6 +63,9 @@ UNIQUE_PCT=${UNIQUE_PCT:-50}            # contig "unique" if < this % in relativ
 # NCBI download filter for step 10. Leave empty for all genomes of the species,
 # or use "complete" if a species has thousands of genomes.
 ASSEMBLY_LEVEL=${ASSEMBLY_LEVEL:-""}
+# After step 14, delete the downloaded NCBI genomes that are not among any
+# sample's top N (they can take hundreds of GB). Set KEEP_REFS=yes to keep all.
+KEEP_REFS=${KEEP_REFS:-no}
 
 # ---- Start -----------------------------------------------------------------
 SCRIPT_DIR=$(dirname "$(readlink -f "$0")")
@@ -347,6 +350,16 @@ conda activate gtdbtk
 # ---- 10) Closest public strains (env gtdbtk: datasets + skani) -------------
 mkdir -p 10_closest/refs
 cut -f2,3 09_gtdbtk/species.tsv | sort -u | while IFS=$'\t' read safe ncbi; do
+  # a pruned genome set (see KEEP_REFS) is only good for samples already done;
+  # if a sample of this species has no top hits yet, download the full set again
+  if [ -e 10_closest/refs/$safe/.pruned ]; then
+    for s in $(awk -F'\t' -v sp=$safe '$2==sp {print $1}' 09_gtdbtk/species.tsv); do
+      if [ ! -s 10_closest/$s/top_hits.tsv ]; then
+        echo "$s has no top hits yet - downloading all $ncbi genomes again"
+        rm -rf 10_closest/refs/$safe; break
+      fi
+    done
+  fi
   if [ ! -d 10_closest/refs/$safe ]; then
     echo "----- downloading NCBI genomes of $ncbi"
     level=""; [ -n "$ASSEMBLY_LEVEL" ] && level="--assembly-level $ASSEMBLY_LEVEL"
@@ -458,6 +471,29 @@ for safe in $(cut -f2 09_gtdbtk/species.tsv | sort -u); do
     echo "Only $(grep -c ">" $T/core.aln) genomes for $safe - too few for a tree"
   fi
 done
+
+
+# ---- 14b) Free disk space: keep only the genomes that were used ------------
+# Steps 11-14 only need each sample's top N genomes. The rest of the species
+# download is deleted; top_hits.tsv records every accession that was used.
+if [ "$KEEP_REFS" != yes ]; then
+  for safe in $(cut -f2 09_gtdbtk/species.tsv | sort -u); do
+    D=10_closest/refs/$safe/ncbi_dataset/data
+    [ -d $D ] && [ ! -e 10_closest/refs/$safe/.pruned ] || continue
+    members=$(awk -F'\t' -v sp=$safe '$2==sp {print $1}' 09_gtdbtk/species.tsv)
+    # only prune once every sample of the species has its top hits
+    done_all=1; for s in $members; do [ -s 10_closest/$s/top_hits.tsv ] || done_all=0; done
+    [ $done_all = 1 ] || continue
+    keep=$(cat $(for s in $members; do echo 10_closest/$s/top_hits.tsv; done) | cut -f1 | sort -u)
+    before=$(du -sh 10_closest/refs/$safe | cut -f1)
+    for d in $D/*/; do
+      acc=$(basename $d)
+      echo "$keep" | grep -qxF "$acc" || rm -rf "$d"
+    done
+    touch 10_closest/refs/$safe/.pruned
+    echo "$safe: kept $(echo "$keep" | wc -l) genomes used as top hits ($before -> $(du -sh 10_closest/refs/$safe | cut -f1))"
+  done
+fi
 
 
 # ---- 15) Summary table ------------------------------------------------------
