@@ -17,9 +17,9 @@ This repository holds the code only. Raw reads and results will be deposited sep
 | 7 | 16S extraction and MLST | seqkit, mlst |
 | 8 | Safety screen: ResFinder, CARD, VFDB, PlasmidFinder | ABRicate |
 | 9 | Species identification | GTDB-Tk |
-| 9a | AMR genes and point mutations (organism from GTDB-Tk) | AMRFinderPlus |
-| 9b | SCCmec typing (*S. aureus* only) | staphopia-sccmec |
-| 9c | Biofilm regulator genes (*Salmonella*, *S. aureus*) | Prokka annotation + VFDB |
+| 9a | AMR genes (all samples) and point mutations (species AMRFinderPlus supports, from GTDB-Tk) | AMRFinderPlus |
+| 9b | SCCmec typing (all samples) | staphopia-sccmec |
+| 9c | Biofilm genes, all samples (gene lists for *Salmonella*, *Staphylococcus*, *Proteus*; all lists for other genera) | Prokka annotation + VFDB |
 | 10 | Closest public strains (top N per sample) | NCBI datasets, skani |
 | 11 | SNPs against each of the top N strains | snippy |
 | 12 | Intrinsic vs acquired check: CARD on the top N strains | ABRicate |
