@@ -17,9 +17,9 @@ This repository holds the code only. Raw reads and results will be deposited sep
 | 7 | 16S extraction and MLST | seqkit, mlst |
 | 8 | Safety screen: ResFinder, CARD, VFDB, PlasmidFinder | ABRicate |
 | 9 | Species identification | GTDB-Tk |
-| 9a | AMR genes and point mutations (organism from GTDB-Tk) | AMRFinderPlus |
-| 9b | SCCmec typing (*S. aureus* only) | staphopia-sccmec |
-| 9c | Biofilm regulator genes (*Salmonella*, *S. aureus*) | Prokka annotation + VFDB |
+| 9a | AMR genes (all samples) and point mutations (species AMRFinderPlus supports, from GTDB-Tk) | AMRFinderPlus |
+| 9b | SCCmec typing (all samples) | staphopia-sccmec |
+| 9c | Biofilm genes, all samples (gene lists for *Salmonella*, *Staphylococcus*, *Proteus*; all lists for other genera) | Prokka annotation + VFDB |
 | 10 | Closest public strains (top N per sample) | NCBI datasets, skani |
 | 11 | SNPs against each of the top N strains | snippy |
 | 12 | Intrinsic vs acquired check: CARD on the top N strains | ABRicate |
@@ -105,21 +105,23 @@ bash compare_runs.sh /path/to/original/output ~/pathogen_meat_rerun/out
 
 All under `OUT`:
 
-| Folder / file | Contents |
-|---|---|
-| `results/summary.tsv` | **Main result.** One row per isolate: contigs, assembly size, GTDB species and ANI, closest public strain, ANI, SNPs, ResFinder/CARD/VFDB genes, CARD genes also in relatives (intrinsic), strain-specific bp, plasmid replicons, AMRFinderPlus genes and point mutations, SCCmec type, biofilm genes present/absent |
-| `01_qc/` | falco reports, MultiQC report, read stats |
-| `02_trim/` | trimmed reads, fastp reports |
-| `03_assembly/`, `04_graph/` | shovill assemblies, Bandage graph images |
-| `05_quast/` | QUAST assembly report |
-| `06_annotation/` | Prokka annotation |
-| `07_species/` | 16S sequences, MLST |
-| `08_safety/` | ABRicate tables per database, plus summaries |
-| `09_gtdbtk/` | GTDB-Tk classification, `species.tsv` |
-| `10_closest/` | NCBI genomes, skani hits, top N strains, snippy SNPs, CARD on relatives |
-| `12_accessory/` | contig uniqueness, strain-specific contigs and genes |
-| `13_trees/` | core-SNP alignment and IQ-TREE tree per species |
-| `14_amrfinder/` | AMRFinderPlus per sample, `amrfinder_all.tsv` |
-| `15_sccmec/` | SCCmec typing |
-| `16_biofilm/` | biofilm gene tables and per-species presence/absence matrix |
-| `versions/` | conda environment exports and database versions used for this run |
+| Folder / file | Step | Contents |
+|---|---|---|
+| `results/summary.tsv` | 15 | **Main result.** One row per isolate: contigs, assembly size, GTDB species and ANI, closest public strain, ANI, SNPs, ResFinder/CARD/VFDB genes, CARD genes also in relatives (intrinsic), strain-specific bp, plasmid replicons, AMRFinderPlus genes and point mutations, SCCmec type, biofilm genes present/absent |
+| `01_qc/` | 2 | falco reports, MultiQC report, read stats |
+| `02_trim/` | 3 | trimmed reads, fastp reports |
+| `03_assembly/`, `04_graph/` | 4 | shovill assemblies, Bandage graph images |
+| `05_quast/` | 5 | QUAST assembly report |
+| `06_annotation/` | 6 | Prokka annotation |
+| `07_species/` | 7 | 16S sequences, MLST |
+| `08_safety/` | 8 | ABRicate tables per database, plus summaries |
+| `09_gtdbtk/` | 9 | GTDB-Tk classification, `species.tsv` |
+| `10_closest/` | 10-12 | NCBI genomes and skani hits, top N strains (10); snippy SNPs in `SAMPLE/snippy_ACCESSION/` (11); CARD on relatives in `SAMPLE/card_relatives.tab` (12) |
+| `12_accessory/` | 13 | contig uniqueness, strain-specific contigs and genes |
+| `13_trees/` | 14 | core-SNP alignment and IQ-TREE tree per species |
+| `14_amrfinder/` | 9a | AMRFinderPlus per sample, `amrfinder_all.tsv` |
+| `15_sccmec/` | 9b | SCCmec typing |
+| `16_biofilm/` | 9c | biofilm gene tables and per-species presence/absence matrix |
+| `versions/` | start | conda environment exports and database versions used for this run |
+
+Folder numbers do not always match step numbers, because steps were added later; the Step column gives the step. Step 11 has no folder of its own: its output is inside `10_closest/`.

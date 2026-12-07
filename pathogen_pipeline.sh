@@ -244,13 +244,26 @@ awk -F'\t' 'NR==1{for(i=1;i<=NF;i++) h[$i]=i; next}
     print $h["user_genome"]"\t"safe"\t"ncbi }' $GTDB > 09_gtdbtk/species.tsv
 echo "Species found:"; cut -f2 09_gtdbtk/species.tsv | sort | uniq -c
 
-# Organism for AMRFinderPlus / SCCmec / biofilm screen, from the GTDB-Tk call.
-# Prints Salmonella, Staphylococcus_aureus, or nothing for any other species.
+# AMRFinderPlus --organism, from the GTDB-Tk call (only species it supports for
+# point mutations); prints nothing for other species, which get the gene screen.
 organism_of () {
   local sp=$(awk -F'\t' -v s=$1 '$1==s {print $2}' 09_gtdbtk/species.tsv 2>/dev/null)
   case "$sp" in
-    Salmonella_*)            echo Salmonella ;;
-    Staphylococcus_aureus*)  echo Staphylococcus_aureus ;;
+    Salmonella_*)                        echo Salmonella ;;
+    Staphylococcus_aureus*)              echo Staphylococcus_aureus ;;
+    Staphylococcus_pseudintermedius*)    echo Staphylococcus_pseudintermedius ;;
+  esac
+}
+
+# Gene list used for the biofilm screen (step 9c). Every sample gets one:
+# Salmonella, Staphylococcus (any species), Proteus, or Other (all lists).
+biofilm_group_of () {
+  local sp=$(awk -F'\t' -v s=$1 '$1==s {print $2}' 09_gtdbtk/species.tsv 2>/dev/null)
+  case "$sp" in
+    Salmonella_*)      echo Salmonella ;;
+    Staphylococcus_*)  echo Staphylococcus ;;
+    Proteus_*)         echo Proteus ;;
+    *)                 echo Other ;;
   esac
 }
 
@@ -258,9 +271,11 @@ organism_of () {
 # ---- 9a, 9b) AMRFinderPlus + SCCmec typing (env amr) -----------------------
 # 9a catches acquired genes AND point mutations (gyrA/gyrB/parC in Salmonella,
 #    grlA/grlB, graRS, walKR in S. aureus) that ABRicate cannot see.
-#    --organism is only given for Salmonella / S. aureus; other species get the
-#    plain gene screen. --plus adds stress and virulence genes.
-# 9b SCCmec type of the S. aureus isolates (mecA cassette).
+#    Runs on every sample. --organism (point mutations) is only given for the
+#    species AMRFinderPlus supports; the others get the full gene screen.
+#    --plus adds stress and virulence genes.
+# 9b SCCmec type (mecA cassette), every sample. SCCmec also occurs in
+#    coagulase-negative staphylococci; non-staphylococci simply come out mecA-.
 mkdir -p 14_amrfinder 15_sccmec
 if conda activate amr 2>/dev/null; then
   for s in $ASSEMBLED; do
@@ -273,7 +288,7 @@ if conda activate amr 2>/dev/null; then
         && mv 14_amrfinder/$s.tsv.tmp 14_amrfinder/$s.tsv \
         || echo "WARNING: AMRFinderPlus failed for $s (did you run 'amrfinder -u'?)"
     fi
-    if [ "$org" = "Staphylococcus_aureus" ] && [ ! -s 15_sccmec/$s.tsv ]; then
+    if [ ! -s 15_sccmec/$s.tsv ]; then
       echo "----- $s: SCCmec typing $(date '+%H:%M')"
       staphopia-sccmec --assembly 09_gtdbtk/genomes/$s.fa > 15_sccmec/$s.tsv.tmp \
         && mv 15_sccmec/$s.tsv.tmp 15_sccmec/$s.tsv \
@@ -301,15 +316,21 @@ fi
 # adrA can come out as dgcC). A gene is also counted present if VFDB found it.
 # Absent = no gene of that name; for bap/bapA (accessory, often unnamed by
 # Prokka) also check the VFDB column before calling them absent.
+# Staphylococcus covers S. aureus and the coagulase-negative species: the
+# ica operon, bap/bhp, aap and embp (ebh in S. aureus) matter most in CoNS.
+# Proteus: MR/P, UCA, PMF and ATF fimbriae, swarming regulators, urease, ZapA.
 BIOFILM_Salmonella="csgA csgB csgD adrA|dgcC bcsA bcsB bcsC bcsZ ompR rpoS bapA luxS pfs|mtnN"
-BIOFILM_Staphylococcus_aureus="sarA agrA agrB agrC agrD sigB cidA lrgA bap"
+BIOFILM_Staphylococcus="sarA agrA agrB agrC agrD sigB cidA lrgA icaA icaD icaB icaC icaR bap bhp aap embp|ebh atl|atlE"
+BIOFILM_Proteus="mrpA ucaA pmfA atfA flhD flhC rsmA rcsB luxS ureC zapA"
+BIOFILM_Other="$BIOFILM_Salmonella $BIOFILM_Staphylococcus mrpA ucaA pmfA atfA flhD flhC rsmA rcsB ureC zapA"
 mkdir -p 16_biofilm
 for s in $ASSEMBLED; do
-  org=$(organism_of $s)
-  [ -z "$org" ] && continue
+  org=$(biofilm_group_of $s)
   [ -s 06_annotation/$s/$s.gff ] || continue
-  [ -s 16_biofilm/$s.tsv ] && continue
   targets=BIOFILM_$org
+  # redo a sample if its gene list changed since the last run
+  [ -s 16_biofilm/$s.tsv ] && [ "$(cat 16_biofilm/$s.genes 2>/dev/null)" = "${!targets}" ] && continue
+  echo "${!targets}" > 16_biofilm/$s.genes
   vf=$(tail -n +2 08_safety/$s/vfdb.tab 2>/dev/null | cut -f6 | sort -u | paste -sd' ')
   awk -F'\t' -v targets="${!targets}" -v vf="$vf" '
     BEGIN { n=split(targets, t, " "); split(vf, v, " "); for (i in v) invf[v[i]]=1 }
@@ -336,8 +357,9 @@ for s in $ASSEMBLED; do
     }' 06_annotation/$s/$s.gff > 16_biofilm/$s.tsv
 done
 # one presence/absence matrix per species: rows = samples, columns = genes
-for org in Salmonella Staphylococcus_aureus; do
-  files=$(for s in $ASSEMBLED; do [ "$(organism_of $s)" = $org ] && [ -s 16_biofilm/$s.tsv ] && echo 16_biofilm/$s.tsv; done)
+rm -f 16_biofilm/biofilm_matrix_*.tsv
+for org in Salmonella Staphylococcus Proteus Other; do
+  files=$(for s in $ASSEMBLED; do [ "$(biofilm_group_of $s)" = $org ] && [ -s 16_biofilm/$s.tsv ] && echo 16_biofilm/$s.tsv; done)
   [ -z "$files" ] && continue
   { printf "sample\t"; tail -n +2 $(echo $files | cut -d' ' -f1) | cut -f1 | paste -sd'\t'
     for f in $files; do printf "%s\t" $(basename $f .tsv); tail -n +2 $f | cut -f2 | paste -sd'\t'; done
