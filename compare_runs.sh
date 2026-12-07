@@ -28,7 +28,13 @@ echo "===== $ORIG  vs  $NEW"
 check "Read counts (seqkit)"            01_qc/read_stats.tsv
 check "GTDB-Tk species"                 09_gtdbtk/species.tsv
 check "MLST"                            07_species/mlst_summary.tab
-check "QUAST assembly report"           05_quast/report.tsv
+# QUAST: one line per sample and metric, so a different sample order is not a difference
+quast_long () { awk -F'\t' 'NR==1 { for (i=2;i<=NF;i++) h[i]=$i; next } { for (i=2;i<=NF;i++) print h[i]"\t"$1"\t"$i }' "$1" | sort; }
+printf "%-38s " "QUAST assembly report"
+if [ -s $ORIG/05_quast/report.tsv ] && [ -s $NEW/05_quast/report.tsv ]; then
+  d=$(diff <(quast_long $ORIG/05_quast/report.tsv) <(quast_long $NEW/05_quast/report.tsv) | grep '^[<>]')
+  [ -z "$d" ] && echo same || { echo DIFFERENT; echo "$d" | sed 's/^</  original:/; s/^>/  re-run:  /' | head -n 40; }
+else echo "MISSING (05_quast/report.tsv)"; fi
 for db in resfinder card vfdb plasmidfinder; do
   check "ABRicate $db"                  08_safety/${db}_summary.tab
 done
