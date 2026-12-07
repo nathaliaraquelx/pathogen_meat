@@ -1,0 +1,5 @@
+# Steps 9a-9b (optional). After creating it run:  conda activate amr && amrfinder -u
+#   conda env create -f envs/amr.yml
+name: amr
+channels: [conda-forge, bioconda]
+dependencies: [ncbi-amrfinderplus, staphopia-sccmec]

@@ -25,43 +25,54 @@ This repository holds the code only. Raw reads and results will be deposited sep
 | 12 | Intrinsic vs acquired check: CARD on the top N strains | ABRicate |
 | 13 | Strain-specific DNA: contigs not found in the top N strains, and their genes | minimap2, seqkit |
 | 14 | One core-SNP tree per species | snippy-core, IQ-TREE |
+| 14b | Delete downloaded NCBI genomes that are not a top hit (set `KEEP_REFS=yes` to keep them) | – |
 | 15 | Summary table, one row per isolate | – |
 
 Every step skips samples that already have output, so if a run stops (error, disconnect) you can simply run it again to continue.
 
 ## Requirements
 
-Linux with conda (miniforge recommended) and four conda environments:
+Linux with conda (miniforge recommended) and these conda environments, each with a file in `envs/`:
 
-- `workshop`: falco, multiqc, seqkit, fastp, shovill, bandage, quast, prokka, mlst, abricate, minimap2
-- `gtdbtk`: gtdbtk (with its reference database), ncbi-datasets-cli, skani, unzip
-- `snippy`: snippy, iqtree
-- `amr`: ncbi-amrfinderplus, staphopia-sccmec (optional; steps 9a/9b are skipped with a warning if missing)
+| Environment | Tools | Create with |
+|---|---|---|
+| `workshop` | falco, multiqc, seqkit, fastp, shovill, bandage, quast, prokka, mlst, abricate, minimap2 | `conda env create -f envs/workshop.yml` |
+| `gtdbtk` | gtdbtk, ncbi-datasets-cli, skani, unzip | `conda env create -f envs/gtdbtk.yml` |
+| `snippy` | snippy, iqtree | `conda env create -f envs/snippy.yml` |
+| `amr` (optional) | ncbi-amrfinderplus, staphopia-sccmec | `conda env create -f envs/amr.yml`, then `conda activate amr && amrfinder -u` |
+| `sra` (only to download reads) | sra-tools, entrez-direct, pigz | `conda env create -f envs/sra.yml` |
 
-Create the `amr` environment once with:
+Steps 9a/9b are skipped with a warning if `amr` is missing.
+
+The files in `envs/` are not pinned. Each run saves the exact versions it used in `OUT/versions/` (one `conda env export` per environment, plus `versions.txt` with the GTDB-Tk, ABRicate and AMRFinderPlus database versions); use those files to rebuild a published run exactly.
+
+**GTDB-Tk database.** GTDB-Tk needs its reference data (about 100 GB, see the [GTDB-Tk install guide](https://ecogenomics.github.io/GTDBTk/installing/index.html)). Point the environment at it once:
 
 ```bash
-conda create -n amr -c conda-forge -c bioconda ncbi-amrfinderplus staphopia-sccmec
-conda activate amr && amrfinder -u      # downloads the AMRFinderPlus database
+conda env config vars set -n gtdbtk GTDBTK_DATA_PATH=/path/to/gtdbtk_db/releaseXXX
 ```
 
-Defaults assume 8 threads and 16 GB RAM for assembly. GTDB-Tk needs its own large reference database and substantial memory. Step 10 needs internet access to download NCBI genomes.
+The pipeline stops at the start if this is not set. Species names can change between GTDB releases, so use the same release when reproducing a result.
+
+Defaults assume 8 threads and 16 GB RAM for assembly. GTDB-Tk needs substantial memory. Step 10 needs internet access to download NCBI genomes.
 
 ## Inputs
 
 Paired-end reads (`.fastq.gz`), one folder per isolate. The folder name becomes the sample name. Inside each folder the pipeline looks for an `*_R1*` or `*_1` file and its matching R2 file, e.g. `IPB47_S23_L001_R1_001.fastq.gz`.
 
-Set the inputs in the **Settings** block at the top of `pathogen_pipeline.sh`:
+Set the inputs in the **Settings** block at the top of `pathogen_pipeline.sh`, or give them on the command line without editing the script, e.g. `READS_DIR=~/run2/reads OUT=~/run2/out bash pathogen_pipeline.sh`:
 
 | Setting | Meaning | Default |
 |---|---|---|
 | `SAMPLE_DIRS` | List of isolate folders | `~/ipb_batch1/IPB{1..8}/ ~/ipb_batch2/IPB{47,48}/` |
+| `READS_DIR` | Folder with one sub-folder per isolate; when set it replaces `SAMPLE_DIRS` | unset |
 | `OUT` | Output folder | `~/pathogen_meat` |
 | `THREADS` | CPU threads | `8` |
 | `TOP_N` | Closest public strains kept per sample | `3` |
 | `MIN_AF` | Minimum aligned fraction (%) for skani hits | `50` |
 | `UNIQUE_PCT` | A contig is "strain-specific" if less than this % aligns to relatives | `50` |
 | `ASSEMBLY_LEVEL` | NCBI download filter, empty for all or `complete` | empty |
+| `KEEP_REFS` | `yes` keeps every downloaded NCBI genome; otherwise only each sample's top N are kept after step 14 (saves up to hundreds of GB) | `no` |
 
 ## How to run
 
@@ -72,6 +83,23 @@ bash pathogen_pipeline.sh
 ```
 
 Everything printed is also saved to `pipeline.log` in the output folder.
+
+## Reproducing the published analysis from SRA
+
+The raw reads are in NCBI BioProject [PRJNA1571801](https://www.ncbi.nlm.nih.gov/bioproject/PRJNA1571801) (10 isolates, IPB1-IPB8, IPB47, IPB48; Illumina MiSeq, paired-end).
+
+```bash
+git clone https://github.com/nathaliaraquelx/pathogen_meat ~/pathogen_meat_rerun
+cd ~/pathogen_meat_rerun
+conda env create -f envs/sra.yml                      # once
+conda activate sra
+bash fetch_sra_reads.sh PRJNA1571801 reads             # reads/IPB1/IPB1_R1.fastq.gz ...
+conda deactivate
+READS_DIR=reads OUT=~/pathogen_meat_rerun/out bash pathogen_pipeline.sh
+bash compare_runs.sh /path/to/original/output ~/pathogen_meat_rerun/out
+```
+
+`fetch_sra_reads.sh` names each isolate folder after the SRA library name, and exits with a message if the BioProject has no public runs yet. `compare_runs.sh` reports whether read counts, GTDB-Tk species, MLST, QUAST, ABRicate and AMRFinderPlus results match, and lists every differing cell of `summary.tsv`. Steps 10-14 search the NCBI genomes available on the day of the run, so the closest strains, SNP counts and trees can change as NCBI adds genomes.
 
 ## Outputs
 
@@ -94,3 +122,4 @@ All under `OUT`:
 | `14_amrfinder/` | AMRFinderPlus per sample, `amrfinder_all.tsv` |
 | `15_sccmec/` | SCCmec typing |
 | `16_biofilm/` | biofilm gene tables and per-species presence/absence matrix |
+| `versions/` | conda environment exports and database versions used for this run |

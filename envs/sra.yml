@@ -1,0 +1,5 @@
+# Tools to download the reads from NCBI SRA (fetch_sra_reads.sh)
+#   conda env create -f envs/sra.yml
+name: sra
+channels: [conda-forge, bioconda]
+dependencies: [sra-tools>=3, entrez-direct, pigz]

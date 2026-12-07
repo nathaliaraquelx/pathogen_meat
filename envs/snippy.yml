@@ -1,0 +1,5 @@
+# Steps 11 and 14.
+#   conda env create -f envs/snippy.yml
+name: snippy
+channels: [conda-forge, bioconda]
+dependencies: [snippy, iqtree]

@@ -1,0 +1,6 @@
+# Steps 2-8 and 12-13. Unpinned: for the exact versions of a published run see
+# versions/workshop.yml in that run's output folder.
+#   conda env create -f envs/workshop.yml
+name: workshop
+channels: [conda-forge, bioconda]
+dependencies: [falco, multiqc, seqkit, fastp, shovill, bandage, quast, prokka, mlst, abricate, minimap2]
