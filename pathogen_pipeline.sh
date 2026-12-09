@@ -432,6 +432,14 @@ while IFS=$'\t' read s safe ncbi; do
   echo "$s ($ncbi):"; cut -f1-5 10_closest/$s/top_hits.tsv
 done < 09_gtdbtk/species.tsv
 
+# every sample's top hits in one table, ready to export as a supplementary table
+{ printf "sample\tspecies\taccession\tani\taf_reference\taf_sample\tstrain_name\n"
+  while IFS=$'\t' read s safe ncbi; do
+    [ -s 10_closest/$s/top_hits.tsv ] || continue
+    awk -F'\t' -v s="$s" -v sp="$ncbi" 'BEGIN{OFS="\t"} {print s, sp, $1, $2, $3, $4, $5}' 10_closest/$s/top_hits.tsv
+  done < 09_gtdbtk/species.tsv
+} > 10_closest/top_hits_all.tsv
+
 
 # ---- 11-13) SNPs, intrinsic check, strain-specific DNA ---------------------
 for s in $(cut -f1 09_gtdbtk/species.tsv); do
