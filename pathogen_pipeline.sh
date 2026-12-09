@@ -55,7 +55,11 @@ if [ -n "${READS_DIR:-}" ]; then
 else
   SAMPLE_DIRS=( ~/ipb_batch1/IPB{1..8}/ ~/ipb_batch2/IPB{47,48}/ )
 fi
-OUT=${OUT:-~/pathogen_meat}
+# Output folder. The default is a folder of its own, NOT ~/pathogen_meat: that
+# folder holds the first (2025) run and must not be written into again, or the
+# published results are overwritten in place. Give OUT= on the command line to
+# write somewhere else.
+OUT=${OUT:-~/pathogen_meat_rerun/out}
 THREADS=${THREADS:-8}
 TOP_N=${TOP_N:-3}                       # closest public strains per sample
 MIN_AF=${MIN_AF:-50}
@@ -69,7 +73,15 @@ KEEP_REFS=${KEEP_REFS:-no}
 
 # ---- Start -----------------------------------------------------------------
 SCRIPT_DIR=$(dirname "$(readlink -f "$0")")
-mkdir -p $OUT && cd $OUT
+# Results must not land in the clone itself: git status would then list every
+# result file, and a later "git clean" or a fresh clone would lose them.
+mkdir -p $OUT
+if [ "$(readlink -f "$OUT")" = "$SCRIPT_DIR" ]; then
+  echo "ERROR: OUT is the folder the script lives in ($SCRIPT_DIR)."
+  echo "       Give a separate folder, e.g.  OUT=~/pathogen_meat_rerun/out bash $0"
+  exit 1
+fi
+cd $OUT
 exec > >(tee -a pipeline.log) 2>&1
 echo "===== pipeline started $(date) ====="
 echo "Output folder: $(pwd)   threads: $THREADS"

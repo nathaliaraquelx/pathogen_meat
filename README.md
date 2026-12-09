@@ -66,7 +66,7 @@ Set the inputs in the **Settings** block at the top of `pathogen_pipeline.sh`, o
 |---|---|---|
 | `SAMPLE_DIRS` | List of isolate folders | `~/ipb_batch1/IPB{1..8}/ ~/ipb_batch2/IPB{47,48}/` |
 | `READS_DIR` | Folder with one sub-folder per isolate; when set it replaces `SAMPLE_DIRS` | unset |
-| `OUT` | Output folder | `~/pathogen_meat` |
+| `OUT` | Output folder (must not be the folder the script lives in) | `~/pathogen_meat_rerun/out` |
 | `THREADS` | CPU threads | `8` |
 | `TOP_N` | Closest public strains kept per sample | `3` |
 | `MIN_AF` | Minimum aligned fraction (%) for skani hits | `50` |
@@ -81,6 +81,8 @@ Set the inputs in the **Settings** block at the top of `pathogen_pipeline.sh`, o
 tmux new -s pathogen
 bash pathogen_pipeline.sh
 ```
+
+Results go to `OUT` (by default `~/pathogen_meat_rerun/out`), never to the folder holding the script. Each run writes to one folder and is resumed by running the same command again; to start a separate analysis, give a different `OUT`.
 
 Everything printed is also saved to `pipeline.log` in the output folder.
 
