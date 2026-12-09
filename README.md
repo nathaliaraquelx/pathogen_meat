@@ -118,7 +118,7 @@ All under `OUT`:
 | `07_species/` | 7 | 16S sequences, MLST |
 | `08_safety/` | 8 | ABRicate tables per database, plus summaries |
 | `09_gtdbtk/` | 9 | GTDB-Tk classification, `species.tsv` |
-| `10_closest/` | 10-12 | NCBI genomes and skani hits, top N strains (10); snippy SNPs in `SAMPLE/snippy_ACCESSION/` (11); CARD on relatives in `SAMPLE/card_relatives.tab` (12) |
+| `10_closest/` | 10-12 | NCBI genomes and skani hits, top N strains (10), all samples' top hits in `top_hits_all.tsv`; snippy SNPs in `SAMPLE/snippy_ACCESSION/` (11); CARD on relatives in `SAMPLE/card_relatives.tab` (12) |
 | `12_accessory/` | 13 | contig uniqueness, strain-specific contigs and genes |
 | `13_trees/` | 14 | core-SNP alignment and IQ-TREE tree per species |
 | `14_amrfinder/` | 9a | AMRFinderPlus per sample, `amrfinder_all.tsv` |
