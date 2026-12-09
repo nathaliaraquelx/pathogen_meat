@@ -318,9 +318,16 @@ fi
 # Prokka) also check the VFDB column before calling them absent.
 # Staphylococcus covers S. aureus and the coagulase-negative species: the
 # ica operon, bap/bhp, aap and embp (ebh in S. aureus) matter most in CoNS.
+# The MSCRAMM adhesins fnbA/fnbB, clfA/clfB, cna and bbp drive the protein-
+# mediated (ica-independent) biofilm, so they are listed here as well: VFDB
+# finds them in S. aureus, but in the coagulase-negative species the homologues
+# are often too divergent for ABRicate's 80% identity cut-off, and there the
+# Prokka gene name catches them (fnbA/fnbB are called fnbpA/fnbpB by some
+# annotations). Fbe/SdrG, the fibrinogen-binding MSCRAMM of S. epidermidis and
+# other CoNS, is listed as a row of its own rather than as an alias.
 # Proteus: MR/P, UCA, PMF and ATF fimbriae, swarming regulators, urease, ZapA.
 BIOFILM_Salmonella="csgA csgB csgD adrA|dgcC bcsA bcsB bcsC bcsZ ompR rpoS bapA luxS pfs|mtnN"
-BIOFILM_Staphylococcus="sarA agrA agrB agrC agrD sigB cidA lrgA icaA icaD icaB icaC icaR bap bhp aap embp|ebh atl|atlE"
+BIOFILM_Staphylococcus="sarA agrA agrB agrC agrD sigB cidA lrgA icaA icaD icaB icaC icaR bap bhp aap embp|ebh atl|atlE fnbA|fnbpA fnbB|fnbpB clfA clfB cna bbp fbe|sdrG"
 BIOFILM_Proteus="mrpA ucaA pmfA atfA flhD flhC rsmA rcsB luxS ureC zapA"
 BIOFILM_Other="$BIOFILM_Salmonella $BIOFILM_Staphylococcus mrpA ucaA pmfA atfA flhD flhC rsmA rcsB ureC zapA"
 mkdir -p 16_biofilm

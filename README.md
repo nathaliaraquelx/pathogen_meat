@@ -19,7 +19,7 @@ This repository holds the code only. Raw reads and results will be deposited sep
 | 9 | Species identification | GTDB-Tk |
 | 9a | AMR genes (all samples) and point mutations (species AMRFinderPlus supports, from GTDB-Tk) | AMRFinderPlus |
 | 9b | SCCmec typing (all samples) | staphopia-sccmec |
-| 9c | Biofilm genes, all samples (gene lists for *Salmonella*, *Staphylococcus*, *Proteus*; all lists for other genera) | Prokka annotation + VFDB |
+| 9c | Biofilm genes, all samples (gene lists for *Salmonella*, *Staphylococcus* — regulators, the *ica* operon and the MSCRAMM adhesins *fnbA/fnbB*, *clfA/clfB*, *cna*, *bbp*, *fbe* — and *Proteus*; all lists for other genera) | Prokka annotation + VFDB |
 | 10 | Closest public strains (top N per sample) | NCBI datasets, skani |
 | 11 | SNPs against each of the top N strains | snippy |
 | 12 | Intrinsic vs acquired check: CARD on the top N strains | ABRicate |
