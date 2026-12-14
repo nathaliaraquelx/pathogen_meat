@@ -80,6 +80,7 @@ KEEP_REFS=${KEEP_REFS:-no}
 # "relaxed" (likely homologs, worth checking). VFDB_FULL=no skips step 8b.
 VFDB_FULL=${VFDB_FULL:-yes}
 VFDB_DIR=${VFDB_DIR:-~/abricate_vfdb_full}   # outside OUT, shared by runs
+VFDB_URL=${VFDB_URL:-http://www.mgc.ac.cn/VFs/Down/VFDB_setB_nt.fas.gz}
 VF_MINID=${VF_MINID:-70}
 VF_MINCOV=${VF_MINCOV:-60}
 VF_STRICT_ID=${VF_STRICT_ID:-80}
@@ -197,9 +198,17 @@ mkdir -p 01_qc 02_trim 03_assembly 04_graph 05_quast 06_annotation 07_species 08
 if [ "$VFDB_FULL" = yes ] && [ ! -s "$VFDB_DIR/vfdb_full/sequences.nin" ]; then
   echo "----- step 8b: downloading VFDB setB into $VFDB_DIR $(date '+%H:%M')"
   mkdir -p "$VFDB_DIR/vfdb_full"
-  url=http://www.mgc.ac.cn/VFs/Down/VFDB_setB_nt.fas.gz
-  if { curl -fsSL -o "$VFDB_DIR/VFDB_setB_nt.fas.gz" $url || wget -q -O "$VFDB_DIR/VFDB_setB_nt.fas.gz" $url; } \
-     && gzip -t "$VFDB_DIR/VFDB_setB_nt.fas.gz"; then
+  gz="$VFDB_DIR/VFDB_setB_nt.fas.gz"
+  # A copy you downloaded yourself (e.g. in a browser) and put at $gz is used
+  # as is; otherwise it is downloaded from VFDB_URL.
+  if gzip -t "$gz" 2>/dev/null; then
+    echo "      using the VFDB setB file already in $gz"
+  else
+    curl -fSL --retry 3 --connect-timeout 60 -o "$gz" "$VFDB_URL" \
+      || wget -t 3 -T 60 -O "$gz" "$VFDB_URL" \
+      || echo "      download failed from $VFDB_URL"
+  fi
+  if gzip -t "$gz" 2>/dev/null; then
     gzip -dc "$VFDB_DIR/VFDB_setB_nt.fas.gz" | awk '
       /^>/ { h = substr($0, 2); id = h; sub(/[ \t].*/, "", id)
              desc = h; sub(/^[^ \t]*[ \t]*/, "", desc)
@@ -209,11 +218,13 @@ if [ "$VFDB_FULL" = yes ] && [ ! -s "$VFDB_DIR/vfdb_full/sequences.nin" ]; then
              gsub(/[ \t~,]/, "_", gene)
              print ">vfdb_full~~~" gene "~~~" acc "~~~ " vfg " " desc; next }
       { print }' > "$VFDB_DIR/vfdb_full/sequences"
-    echo "VFDB_setB_nt.fas.gz from www.mgc.ac.cn, downloaded $(date '+%Y-%m-%d')" > "$VFDB_DIR/vfdb_full/SOURCE"
+    echo "VFDB_setB_nt.fas.gz from $VFDB_URL, file dated $(date -r "$gz" '+%Y-%m-%d')" > "$VFDB_DIR/vfdb_full/SOURCE"
     abricate --datadir "$VFDB_DIR" --setupdb > /dev/null
   else
     echo "WARNING: could not download VFDB setB; step 8b is skipped (only the core VFDB of step 8 is used)."
-    rm -rf "$VFDB_DIR/vfdb_full" "$VFDB_DIR/VFDB_setB_nt.fas.gz"
+    echo "         Download VFDB_setB_nt.fas.gz from $VFDB_URL in a browser, copy it to"
+    echo "         $gz and run the pipeline again."
+    rm -rf "$VFDB_DIR/vfdb_full" "$gz"
   fi
 fi
 [ -s "$VFDB_DIR/vfdb_full/sequences.nin" ] || VFDB_FULL=no
