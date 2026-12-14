@@ -11,6 +11,7 @@
 #    6  annotate              Prokka
 #    7  16S + MLST
 #    8  safety screen         ABRicate: ResFinder, CARD, VFDB, PlasmidFinder
+#    8b virulence, all taxa   ABRicate on the full VFDB (setB), relaxed thresholds
 #    9  species               GTDB-Tk (all samples in one run)
 #    9a AMR + point mutations AMRFinderPlus, --organism from GTDB-Tk species
 #    9b SCCmec type           staphopia-sccmec (S. aureus isolates only)
@@ -70,6 +71,19 @@ ASSEMBLY_LEVEL=${ASSEMBLY_LEVEL:-""}
 # After step 14, delete the downloaded NCBI genomes that are not among any
 # sample's top N (they can take hundreds of GB). Set KEEP_REFS=yes to keep all.
 KEEP_REFS=${KEEP_REFS:-no}
+# Step 8b: full VFDB screen. ABRicate's built-in "vfdb" is VFDB setA (core),
+# which has no Proteus and no staphylococcus other than S. aureus, so CoNS and
+# Proteus isolates get 0 hits there. Step 8b downloads VFDB setB (full set,
+# includes P. mirabilis and CoNS genomes) once into VFDB_DIR and screens every
+# isolate with it. Hits >= VF_STRICT_ID % identity and >= VF_STRICT_COV %
+# coverage are "strict"; hits between those and VF_MINID/VF_MINCOV are kept as
+# "relaxed" (likely homologs, worth checking). VFDB_FULL=no skips step 8b.
+VFDB_FULL=${VFDB_FULL:-yes}
+VFDB_DIR=${VFDB_DIR:-~/abricate_vfdb_full}   # outside OUT, shared by runs
+VF_MINID=${VF_MINID:-70}
+VF_MINCOV=${VF_MINCOV:-60}
+VF_STRICT_ID=${VF_STRICT_ID:-80}
+VF_STRICT_COV=${VF_STRICT_COV:-80}
 
 # ---- Start -----------------------------------------------------------------
 SCRIPT_DIR=$(dirname "$(readlink -f "$0")")
@@ -176,6 +190,41 @@ conda activate workshop
 export QT_QPA_PLATFORM=offscreen
 mkdir -p 01_qc 02_trim 03_assembly 04_graph 05_quast 06_annotation 07_species 08_safety
 
+# 8b setup: build the full VFDB (setB) as an ABRicate database, once.
+# Headers are rewritten to ABRicate's db~~~gene~~~accession~~~ form, e.g.
+#   >VFG037176(gb|WP_001081735) (plc) phospholipase C [Phospholipase C (VF0470) - Exotoxin (VFC0235)] [Pseudomonas aeruginosa PAO1]
+#   >vfdb_full~~~plc~~~WP_001081735~~~ VFG037176 (plc) phospholipase C [... - Exotoxin (VFC0235)] [Pseudomonas aeruginosa PAO1]
+if [ "$VFDB_FULL" = yes ] && [ ! -s "$VFDB_DIR/vfdb_full/sequences.nin" ]; then
+  echo "----- step 8b: downloading VFDB setB into $VFDB_DIR $(date '+%H:%M')"
+  mkdir -p "$VFDB_DIR/vfdb_full"
+  url=http://www.mgc.ac.cn/VFs/Down/VFDB_setB_nt.fas.gz
+  if { curl -fsSL -o "$VFDB_DIR/VFDB_setB_nt.fas.gz" $url || wget -q -O "$VFDB_DIR/VFDB_setB_nt.fas.gz" $url; } \
+     && gzip -t "$VFDB_DIR/VFDB_setB_nt.fas.gz"; then
+    gzip -dc "$VFDB_DIR/VFDB_setB_nt.fas.gz" | awk '
+      /^>/ { h = substr($0, 2); id = h; sub(/[ \t].*/, "", id)
+             desc = h; sub(/^[^ \t]*[ \t]*/, "", desc)
+             vfg = id; sub(/\(.*/, "", vfg)
+             acc = id; if (acc ~ /\|/) { sub(/^[^|]*\|/, "", acc); sub(/\)$/, "", acc); sub(/\.[0-9]+$/, "", acc) } else acc = vfg
+             gene = vfg; if (match(desc, /^\([^)]+\)/)) gene = substr(desc, 2, RLENGTH - 2)
+             gsub(/[ \t~,]/, "_", gene)
+             print ">vfdb_full~~~" gene "~~~" acc "~~~ " vfg " " desc; next }
+      { print }' > "$VFDB_DIR/vfdb_full/sequences"
+    echo "VFDB_setB_nt.fas.gz from www.mgc.ac.cn, downloaded $(date '+%Y-%m-%d')" > "$VFDB_DIR/vfdb_full/SOURCE"
+    abricate --datadir "$VFDB_DIR" --setupdb > /dev/null
+  else
+    echo "WARNING: could not download VFDB setB; step 8b is skipped (only the core VFDB of step 8 is used)."
+    rm -rf "$VFDB_DIR/vfdb_full" "$VFDB_DIR/VFDB_setB_nt.fas.gz"
+  fi
+fi
+[ -s "$VFDB_DIR/vfdb_full/sequences.nin" ] || VFDB_FULL=no
+if [ "$VFDB_FULL" = yes ]; then
+  {
+    echo "VFDB setB (step 8b): $(cat "$VFDB_DIR/vfdb_full/SOURCE" 2>/dev/null)"
+    echo "  $(grep -c '>' "$VFDB_DIR/vfdb_full/sequences") sequences, md5 $(md5sum < "$VFDB_DIR/vfdb_full/sequences" | cut -d' ' -f1)"
+    echo "  thresholds: report >= ${VF_MINID}% id / ${VF_MINCOV}% cov; strict >= ${VF_STRICT_ID}% id / ${VF_STRICT_COV}% cov"
+  } >> versions/versions.txt
+fi
+
 seqkit stats -T $(for s in $SAMPLES; do echo data/${s}_R1.fastq.gz data/${s}_R2.fastq.gz; done) > 01_qc/read_stats.tsv
 
 for s in $SAMPLES; do
@@ -225,6 +274,11 @@ for s in $SAMPLES; do
   for db in resfinder card vfdb plasmidfinder; do
     [ -s 08_safety/$s/$db.tab ] || abricate --db $db 03_assembly/$s/contigs.fa > 08_safety/$s/$db.tab
   done
+  # 8b full VFDB, relaxed thresholds (strict/relaxed split is made below)
+  if [ "$VFDB_FULL" = yes ] && [ ! -s 08_safety/$s/vfdb_full.tab ]; then
+    abricate --datadir "$VFDB_DIR" --db vfdb_full --minid $VF_MINID --mincov $VF_MINCOV \
+      --threads $THREADS 03_assembly/$s/contigs.fa > 08_safety/$s/vfdb_full.tab
+  fi
 done
 
 # combined reports
@@ -236,6 +290,32 @@ cat 07_species/*_mlst.tab > 07_species/mlst_summary.tab
 for db in resfinder card vfdb plasmidfinder; do
   abricate --summary 08_safety/*/$db.tab > 08_safety/${db}_summary.tab
 done
+# Note: abricate --summary cells are %COVERAGE unless --identity is given.
+# Isolates with no hits keep a row of "." (NUM_FOUND 0); do not drop them.
+if [ "$VFDB_FULL" = yes ]; then
+  abricate --summary --identity 08_safety/*/vfdb_full.tab > 08_safety/vfdb_full_summary_identity.tab
+  abricate --summary            08_safety/*/vfdb_full.tab > 08_safety/vfdb_full_summary_coverage.tab
+  # one row per hit, with VF name, VF category, source organism and tier
+  {
+    printf "sample\tgene\tcontig\tstart\tend\tpct_coverage\tpct_identity\ttier\tvf_name\tvf_category\tsource_organism\taccession\tproduct\n"
+    for s in $ASSEMBLED; do
+      [ -s 08_safety/$s/vfdb_full.tab ] || continue
+      awk -F'\t' -v s=$s -v sid=$VF_STRICT_ID -v scov=$VF_STRICT_COV 'NR>1 {
+        p = $14; vf = cat = org = "NA"
+        if (match(p, /\[[^][]*\] *$/)) { org = substr(p, RSTART + 1, RLENGTH - 2); sub(/\] *$/, "", org)
+                                         rest = substr(p, 1, RSTART - 1) } else rest = p
+        if (match(rest, /\[[^][]*\] *$/)) { b = substr(rest, RSTART + 1, RLENGTH - 2); sub(/\] *$/, "", b)
+          vf = b; sub(/ \(VF[0-9]+\).*/, "", vf)
+          if (match(b, / - [^()]+ \(VFC[0-9]+\)/)) { cat = substr(b, RSTART + 3, RLENGTH - 3); sub(/ \(VFC[0-9]+\)$/, "", cat) } }
+        tier = ($11 >= sid && $10 >= scov) ? "strict" : "relaxed"
+        print s "\t" $6 "\t" $2 "\t" $3 "\t" $4 "\t" $10 "\t" $11 "\t" tier "\t" vf "\t" cat "\t" org "\t" $13 "\t" p }' 08_safety/$s/vfdb_full.tab
+    done
+  } > 08_safety/vfdb_full_hits.tsv
+  echo "VFDB setB hits per isolate (strict = >=${VF_STRICT_ID}% id and >=${VF_STRICT_COV}% cov):"
+  for s in $ASSEMBLED; do
+    awk -F'\t' -v s=$s '$1==s { n[$8]++ } END { printf "  %-8s strict %4d   relaxed %4d\n", s, n["strict"], n["relaxed"] }' 08_safety/vfdb_full_hits.tsv
+  done
+fi
 
 
 # ---- 9) Species with GTDB-Tk (env gtdbtk) ----------------------------------
@@ -548,7 +628,7 @@ fi
 # ---- 15) Summary table ------------------------------------------------------
 mkdir -p results
 S=results/summary.tsv
-printf "sample\tcontigs\tassembly_bp\tgtdb_species\tani_to_species_rep\tclosest_strain\tclosest_ani\tclosest_af_sample\tsnps_to_closest\tresfinder_genes\tcard_genes\tcard_genes_also_in_relatives\tvfdb_genes\tstrain_specific_bp\tplasmid_replicons\tamrfinder_organism\tamrfinder_amr_genes\tamrfinder_point_mutations\tsccmec_type\tbiofilm_genes_present\tbiofilm_genes_absent\n" > $S
+printf "sample\tcontigs\tassembly_bp\tgtdb_species\tani_to_species_rep\tclosest_strain\tclosest_ani\tclosest_af_sample\tsnps_to_closest\tresfinder_genes\tcard_genes\tcard_genes_also_in_relatives\tvfdb_genes\tvfdb_full_strict\tvfdb_full_relaxed\tstrain_specific_bp\tplasmid_replicons\tamrfinder_organism\tamrfinder_amr_genes\tamrfinder_point_mutations\tsccmec_type\tbiofilm_genes_present\tbiofilm_genes_absent\n" > $S
 for s in $SAMPLES; do
   c=03_assembly/$s/contigs.fa
   ncontig=$( [ -s $c ] && grep -c ">" $c || echo NA)
@@ -562,6 +642,11 @@ for s in $SAMPLES; do
   else acc=NA; ani=NA; afq=NA; snps=""; fi
   genes () { tail -n +2 08_safety/$s/$1.tab 2>/dev/null | cut -f6 | sort -u | paste -sd, ; }
   res=$(genes resfinder); card=$(genes card); vf=$(genes vfdb)
+  vfs=NA; vfr=NA
+  if [ -s 08_safety/vfdb_full_hits.tsv ]; then
+    vftier () { awk -F'\t' -v s=$s -v t=$1 '$1==s && $8==t {print $2}' 08_safety/vfdb_full_hits.tsv | sort -u | paste -sd, ; }
+    vfs=$(vftier strict); vfr=$(vftier relaxed); vfs=${vfs:--}; vfr=${vfr:--}
+  fi
   shared=""
   for g in $(echo $card | tr ',' ' '); do
     grep -qP "\t$g\t" 10_closest/$s/card_relatives.tab 2>/dev/null && shared="$shared,$g"
@@ -591,9 +676,9 @@ for s in $SAMPLES; do
     bpres=$(awk -F'\t' 'NR>1 && $2==1 {print $1}' 16_biofilm/$s.tsv | paste -sd,)
     babs=$(awk -F'\t' 'NR>1 && $2==0 {print $1}' 16_biofilm/$s.tsv | paste -sd,)
   fi
-  printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
+  printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
     $s $ncontig $bp "$sp" "${rep_ani:-NA}" $acc $ani $afq "${snps:-NA}" \
-    "${res:--}" "${card:--}" "${shared#,}" "${vf:--}" "${ubp:-NA}" \
+    "${res:--}" "${card:--}" "${shared#,}" "${vf:--}" "$vfs" "$vfr" "${ubp:-NA}" \
     "${plas:--}" "${org:-none}" "$amr" "$pm" "${scc:-NA}" "${bpres:--}" "${babs:--}" >> $S
 done
 

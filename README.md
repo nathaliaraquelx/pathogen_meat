@@ -16,6 +16,7 @@ This repository holds the code only. Raw reads and results will be deposited sep
 | 6 | Annotation | Prokka |
 | 7 | 16S extraction and MLST | seqkit, mlst |
 | 8 | Safety screen: ResFinder, CARD, VFDB, PlasmidFinder | ABRicate |
+| 8b | Virulence genes in every isolate: full VFDB (setB), strict and relaxed tiers | ABRicate |
 | 9 | Species identification | GTDB-Tk |
 | 9a | AMR genes (all samples) and point mutations (species AMRFinderPlus supports, from GTDB-Tk) | AMRFinderPlus |
 | 9b | SCCmec typing (all samples) | staphopia-sccmec |
@@ -72,6 +73,10 @@ Set the inputs in the **Settings** block at the top of `pathogen_pipeline.sh`, o
 | `MIN_AF` | Minimum aligned fraction (%) for skani hits | `50` |
 | `UNIQUE_PCT` | A contig is "strain-specific" if less than this % aligns to relatives | `50` |
 | `ASSEMBLY_LEVEL` | NCBI download filter, empty for all or `complete` | empty |
+| `VFDB_FULL` | `no` skips step 8b (full VFDB) | `yes` |
+| `VFDB_DIR` | Where the full VFDB is downloaded and indexed once (outside `OUT`, shared by runs) | `~/abricate_vfdb_full` |
+| `VF_MINID`, `VF_MINCOV` | Lowest % identity / % coverage reported in step 8b | `70`, `60` |
+| `VF_STRICT_ID`, `VF_STRICT_COV` | Step 8b hits at or above both are "strict", the rest "relaxed" | `80`, `80` (ABRicate defaults) |
 | `KEEP_REFS` | `yes` keeps every downloaded NCBI genome; otherwise only each sample's top N are kept after step 14 (saves up to hundreds of GB) | `no` |
 
 ## How to run
@@ -109,14 +114,14 @@ All under `OUT`:
 
 | Folder / file | Step | Contents |
 |---|---|---|
-| `results/summary.tsv` | 15 | **Main result.** One row per isolate: contigs, assembly size, GTDB species and ANI, closest public strain, ANI, SNPs, ResFinder/CARD/VFDB genes, CARD genes also in relatives (intrinsic), strain-specific bp, plasmid replicons, AMRFinderPlus genes and point mutations, SCCmec type, biofilm genes present/absent |
+| `results/summary.tsv` | 15 | **Main result.** One row per isolate: contigs, assembly size, GTDB species and ANI, closest public strain, ANI, SNPs, ResFinder/CARD/VFDB genes, CARD genes also in relatives (intrinsic), strain-specific bp, plasmid replicons, AMRFinderPlus genes and point mutations, SCCmec type, biofilm genes present/absent. `vfdb_full_strict` / `vfdb_full_relaxed` list the step 8b genes per tier |
 | `01_qc/` | 2 | falco reports, MultiQC report, read stats |
 | `02_trim/` | 3 | trimmed reads, fastp reports |
 | `03_assembly/`, `04_graph/` | 4 | shovill assemblies, Bandage graph images |
 | `05_quast/` | 5 | QUAST assembly report |
 | `06_annotation/` | 6 | Prokka annotation |
 | `07_species/` | 7 | 16S sequences, MLST |
-| `08_safety/` | 8 | ABRicate tables per database, plus summaries |
+| `08_safety/` | 8, 8b | ABRicate tables per database, plus summaries (`*_summary.tab` cells are % coverage). Step 8b: `vfdb_full_hits.tsv` (one row per hit with VF name, VF category, source organism and strict/relaxed tier), `vfdb_full_summary_identity.tab` and `vfdb_full_summary_coverage.tab` |
 | `09_gtdbtk/` | 9 | GTDB-Tk classification, `species.tsv` |
 | `10_closest/` | 10-12 | NCBI genomes and skani hits, top N strains (10), all samples' top hits in `top_hits_all.tsv`; snippy SNPs in `SAMPLE/snippy_ACCESSION/` (11); CARD on relatives in `SAMPLE/card_relatives.tab` (12) |
 | `12_accessory/` | 13 | contig uniqueness, strain-specific contigs and genes |
@@ -127,3 +132,10 @@ All under `OUT`:
 | `versions/` | start | conda environment exports and database versions used for this run |
 
 Folder numbers do not always match step numbers, because steps were added later; the Step column gives the step. Step 11 has no folder of its own: its output is inside `10_closest/`.
+
+## Why step 8b (full VFDB)
+
+ABRicate's built-in `vfdb` database is VFDB **setA** (the core, experimentally verified set). It has no *Proteus* sequences and, among staphylococci, only *S. aureus*, so with the default 80% identity / 80% coverage the *P. mirabilis* and coagulase-negative staphylococci isolates get no hits at all. That is a database gap, not evidence that they lack virulence genes. Step 8b downloads VFDB **setB** (the full set, which adds predicted genes from many more genomes, including *P. mirabilis* and CoNS) from www.mgc.ac.cn once, turns it into an ABRicate database in `VFDB_DIR`, and screens every isolate with it at `VF_MINID`/`VF_MINCOV`. Hits that also pass `VF_STRICT_ID`/`VF_STRICT_COV` are marked `strict`; the rest are `relaxed` (homologs from related species, worth checking before reporting). The download date, sequence count, md5 and thresholds go into `versions/versions.txt`. Step 8 (core VFDB) is unchanged, and the biofilm screen (9c) still uses the core VFDB only.
+
+To add step 8b to a finished run, run the pipeline again with the same `OUT`: steps whose output already exists are skipped, and only the combined reports and `summary.tsv` are rebuilt.
+
