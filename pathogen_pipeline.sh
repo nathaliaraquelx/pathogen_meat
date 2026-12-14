@@ -201,6 +201,10 @@ if [ "$VFDB_FULL" = yes ] && [ ! -s "$VFDB_DIR/vfdb_full/sequences.nin" ]; then
   gz="$VFDB_DIR/VFDB_setB_nt.fas.gz"
   # A copy you downloaded yourself (e.g. in a browser) and put at $gz is used
   # as is; otherwise it is downloaded from VFDB_URL.
+  # browsers often unpack the file on download: accept VFDB_setB_nt.fas too
+  if ! gzip -t "$gz" 2>/dev/null && grep -q '^>VFG' "${gz%.gz}" 2>/dev/null; then
+    gzip -c "${gz%.gz}" > "$gz"
+  fi
   if gzip -t "$gz" 2>/dev/null; then
     echo "      using the VFDB setB file already in $gz"
   else
