@@ -20,6 +20,11 @@
 #   12  intrinsic check       CARD on those top N strains (compare with step 8)
 #   13  strain-specific DNA   contigs not found in the top N strains + their genes
 #   14  core-SNP tree         one tree per species (snippy-core + IQ-TREE)
+#   16  mobile elements       plasmids (mob_recon), prophages (PhiSpy), IS
+#                             (ISEScan), integrons (IntegronFinder), conjugation
+#                             systems (CONJscan); then every AMR and virulence
+#                             gene is placed on those elements and called core
+#                             or acquired (18_context/)
 #   15  summary table         results/summary.tsv, one row per isolate
 #
 #  Usage:   ~/miniforge3/bin/tmux new -s pathogen
@@ -70,6 +75,16 @@ ASSEMBLY_LEVEL=${ASSEMBLY_LEVEL:-""}
 # After step 14, delete the downloaded NCBI genomes that are not among any
 # sample's top N (they can take hundreds of GB). Set KEEP_REFS=yes to keep all.
 KEEP_REFS=${KEEP_REFS:-no}
+# Step 16, mobile genetic elements. MGE=no switches the whole step off.
+MGE=${MGE:-yes}
+CONJSCAN=${CONJSCAN:-yes}               # needs the CONJscan models (see envs/mge.yml)
+FLANK_KB=${FLANK_KB:-10}                # an IS this close to a gene counts as flanking
+SHORT_CONTIG_BP=${SHORT_CONTIG_BP:-20000}   # shorter contigs cannot show the context
+# PlasmidFinder thresholds for the second, strict replicon call in step 16e.
+# ABRicate's own defaults are 80% identity and 0% coverage, so a short partial
+# rep hit passes step 8; here a replicon must also be nearly full length.
+PF_MINID=${PF_MINID:-95}
+PF_MINCOV=${PF_MINCOV:-80}
 
 # ---- Start -----------------------------------------------------------------
 SCRIPT_DIR=$(dirname "$(readlink -f "$0")")
@@ -102,7 +117,7 @@ conda deactivate
 
 # Record software and database versions, so a later run can be compared fairly.
 mkdir -p versions
-for env in workshop gtdbtk snippy amr; do
+for env in workshop gtdbtk snippy amr mge; do
   conda env export -n $env --no-builds > versions/$env.yml 2>/dev/null || rm -f versions/$env.yml
 done
 {
@@ -117,6 +132,17 @@ done
   if conda activate amr 2>/dev/null; then
     echo "AMRFinderPlus:"; amrfinder --version 2>/dev/null | sed 's/^/  software /'
     amrfinder --database_version 2>/dev/null | sed 's/^/  /'
+  fi
+  if conda activate mge 2>/dev/null; then
+    echo "Mobile element tools (step 16):"
+    echo "  mob_recon $(mob_recon --version 2>&1 | head -n 1)"
+    echo "  PhiSpy $(PhiSpy.py --version 2>&1 | head -n 1)"
+    echo "  ISEScan $(isescan.py --version 2>&1 | head -n 1)"
+    echo "  IntegronFinder $(integron_finder --version 2>&1 | head -n 1)"
+    echo "  macsyfinder $(macsyfinder --version 2>&1 | head -n 1)"
+    echo "  CONJscan models: $(macsydata list 2>/dev/null | tr '\n' ' ')"
+    echo "  MOB-suite database: $(ls -l $(python3 -c 'import mob_suite,os;print(os.path.dirname(mob_suite.__file__))')/databases 2>/dev/null | wc -l) files"
+    echo "  PlasmidFinder strict thresholds: ${PF_MINID}% identity, ${PF_MINCOV}% coverage; IS flank: ${FLANK_KB} kb"
   fi
   conda deactivate
 } > versions/versions.txt 2>&1
@@ -485,6 +511,28 @@ for s in $(cut -f1 09_gtdbtk/species.tsv); do
   if [ ! -s 10_closest/$s/card_relatives.tab ]; then
     abricate --db card --quiet $(cut -f6 10_closest/$s/top_hits.tsv) > 10_closest/$s/card_relatives.tab
   fi
+
+  # 12b The same check for the other databases, so step 16 can ask of EVERY gene
+  #     (resistance, virulence, replicon) whether the closest public strains of
+  #     the same species carry it too. A gene in all of them is part of the
+  #     species' core gene set; a gene in none of them was acquired by this
+  #     isolate. One ABRicate run per database over the top N genomes, then one
+  #     table: db, gene, how many of the relatives have it, how many there are.
+  if [ ! -s 10_closest/$s/relatives_genes.tsv ]; then
+    nrel=$(cut -f6 10_closest/$s/top_hits.tsv | wc -l)
+    for db in resfinder card vfdb plasmidfinder; do
+      f=10_closest/$s/${db}_relatives.tab
+      [ -s $f ] || abricate --db $db --quiet $(cut -f6 10_closest/$s/top_hits.tsv) > $f
+    done
+    { printf "db\tgene\tn_relatives_with_gene\tn_relatives\n"
+      for db in resfinder card vfdb plasmidfinder; do
+        # one line per genome+gene, so a gene in several copies counts once
+        tail -n +2 10_closest/$s/${db}_relatives.tab 2>/dev/null \
+          | awk -F'\t' '{print $1"\t"$6}' | sort -u \
+          | awk -F'\t' -v db=$db -v n=$nrel 'BEGIN{OFS="\t"}
+              {c[$2]++} END{for (g in c) print db, g, c[g], n}'
+      done; } > 10_closest/$s/relatives_genes.tsv
+  fi
 done
 
 
@@ -545,10 +593,158 @@ if [ "$KEEP_REFS" != yes ]; then
 fi
 
 
+# ---- 16) Mobile genetic elements and gene context (env mge) ----------------
+# Answers "is this resistance or virulence gene part of the species' core genome,
+# or did this isolate acquire it?" by finding the mobile elements in each
+# assembly and then placing every gene hit on them.
+#
+#   16a mob_recon (MOB-suite)  plasmid vs chromosome per contig, replicon,
+#                              relaxase, MPF and oriT typing, predicted mobility
+#   16b PhiSpy                 prophage regions, from the Prokka GenBank file
+#   16c ISEScan                IS elements and transposases (flanking IS = unit
+#                              transposon), IntegronFinder (integrons; only the
+#                              Gram-negatives are expected to have any), and
+#                              CONJscan (conjugation machinery -> ICE candidates)
+#   16d mge_context.py         joins the gene hits (ABRicate + AMRFinderPlus)
+#                              with those features, with step 13 (is the contig
+#                              strain-specific?) and step 12b (do the closest
+#                              public strains carry the gene?), and calls each
+#                              gene core / acquired / undetermined
+#   16e PlasmidFinder at a length and coverage threshold, with a flag on
+#       replicon families that do not belong to the isolate's taxon (a short
+#       partial Col or Inc hit in a staphylococcus is a database artefact, not
+#       an enterobacterial plasmid), so no plasmid claim rests on such a hit.
+#
+# Needs ONE new environment "mge" (see envs/mge.yml):
+#     conda env create -f envs/mge.yml
+#     conda activate mge && mob_init          # downloads the MOB-suite database
+# Without it the whole step is skipped with a WARNING and the rest still runs.
+if [ "$MGE" = yes ] && conda activate mge 2>/dev/null; then
+  mkdir -p 17_mge 18_context
+  for s in $ASSEMBLED; do
+    M=17_mge/$s; mkdir -p $M
+    asm=03_assembly/$s/contigs.fa
+
+    # 16a plasmid reconstruction
+    if [ ! -s $M/mob/contig_report.txt ]; then
+      echo "----- $s: mob_recon $(date '+%H:%M')"
+      rm -rf $M/mob
+      mob_recon --infile $asm --outdir $M/mob --num_threads $THREADS --force \
+        > $M/mob_recon.log 2>&1 \
+        || echo "WARNING: mob_recon failed for $s (did you run 'mob_init'?) - see $M/mob_recon.log"
+    fi
+
+    # 16b prophages, from the Prokka GenBank file (same contig names as the assembly)
+    gbk=$(ls 06_annotation/$s/$s.gbk 06_annotation/$s/$s.gbf 2>/dev/null | head -n 1)
+    if [ -n "$gbk" ] && [ ! -e $M/phispy/prophage_coordinates.tsv ]; then
+      echo "----- $s: PhiSpy $(date '+%H:%M')"
+      rm -rf $M/phispy
+      # output_choice 19 = prophage_coordinates.tsv + GenBank + prophage.tsv
+      PhiSpy.py "$gbk" -o $M/phispy --output_choice 19 --threads $THREADS \
+        > $M/phispy.log 2>&1 \
+        || { echo "WARNING: PhiSpy found nothing or failed for $s - see $M/phispy.log"
+             mkdir -p $M/phispy; : > $M/phispy/prophage_coordinates.tsv; }
+    fi
+
+    # 16c IS elements, integrons, conjugation machinery
+    if [ ! -e $M/isescan.tsv ]; then
+      echo "----- $s: ISEScan $(date '+%H:%M')"
+      rm -rf $M/isescan_raw
+      isescan.py --seqfile $asm --output $M/isescan_raw --nthread $THREADS \
+        > $M/isescan.log 2>&1
+      # ISEScan mirrors the input path inside --output, so find the table
+      found=$(find $M/isescan_raw -name '*.tsv' 2>/dev/null | head -n 1)
+      if [ -n "$found" ]; then cp "$found" $M/isescan.tsv
+      else : > $M/isescan.tsv            # no IS found: empty, not missing
+      fi
+    fi
+    if [ ! -e $M/integrons.tsv ]; then
+      echo "----- $s: IntegronFinder $(date '+%H:%M')"
+      integron_finder --local-max --cpu $THREADS --outdir $M/if_out \
+        "$(readlink -f $asm)" > $M/integron_finder.log 2>&1 \
+        || echo "WARNING: IntegronFinder failed for $s - see $M/integron_finder.log"
+      found=$(find $M/if_out -name '*.integrons' 2>/dev/null | head -n 1)
+      if [ -n "$found" ]; then cp "$found" $M/integrons.tsv
+      else : > $M/integrons.tsv
+      fi
+    fi
+    if [ "$CONJSCAN" = yes ] && [ ! -e $M/conjscan.tsv ]; then
+      echo "----- $s: CONJscan $(date '+%H:%M')"
+      faa=06_annotation/$s/$s.faa
+      if [ -s "$faa" ]; then
+        rm -rf $M/conjscan_raw
+        macsyfinder --models CONJScan/Plasmids all --sequence-db "$faa" \
+          --db-type ordered_replicon --replicon-topology linear \
+          --worker $THREADS -o $M/conjscan_raw > $M/conjscan.log 2>&1
+        found=$(find $M/conjscan_raw -name 'best_solution.tsv' 2>/dev/null | head -n 1)
+        if [ -n "$found" ]; then cp "$found" $M/conjscan.tsv
+        else : > $M/conjscan.tsv
+        fi
+      else : > $M/conjscan.tsv
+      fi
+    fi
+
+    # 16e PlasmidFinder with a threshold, and the taxon flag (env workshop)
+    if [ ! -s $M/plasmidfinder_strict.tab ]; then
+      conda activate workshop
+      abricate --db plasmidfinder --minid $PF_MINID --mincov $PF_MINCOV --quiet \
+        $asm > $M/plasmidfinder_strict.tab 2>/dev/null \
+        || : > $M/plasmidfinder_strict.tab
+      conda activate mge
+    fi
+  done
+
+  # 16d one context table and one call table per sample, then both pooled
+  for s in $ASSEMBLED; do
+    sp=$(awk -F'\t' -v s=$s '$1==s {print $3}' 09_gtdbtk/species.tsv)
+    args=""
+    for db in resfinder card vfdb plasmidfinder vfdb_full; do
+      [ -s 08_safety/$s/$db.tab ] && args="$args --abricate $db=08_safety/$s/$db.tab"
+    done
+    [ -s 14_amrfinder/$s.tsv ]              && args="$args --amrfinder 14_amrfinder/$s.tsv"
+    [ -s 17_mge/$s/mob/contig_report.txt ]  && args="$args --mob-contig-report 17_mge/$s/mob/contig_report.txt"
+    [ -e 17_mge/$s/phispy/prophage_coordinates.tsv ] && args="$args --phispy 17_mge/$s/phispy/prophage_coordinates.tsv"
+    [ -e 17_mge/$s/isescan.tsv ]            && args="$args --isescan 17_mge/$s/isescan.tsv"
+    [ -e 17_mge/$s/integrons.tsv ]          && args="$args --integrons 17_mge/$s/integrons.tsv"
+    [ -e 17_mge/$s/conjscan.tsv ]           && args="$args --conjscan 17_mge/$s/conjscan.tsv"
+    [ -s 12_accessory/$s/contig_uniqueness.tsv ] && args="$args --contig-uniqueness 12_accessory/$s/contig_uniqueness.tsv"
+    [ -s 10_closest/$s/relatives_genes.tsv ]     && args="$args --relatives-genes 10_closest/$s/relatives_genes.tsv"
+    [ -s 15_sccmec/$s.tsv ]                 && args="$args --sccmec 15_sccmec/$s.tsv"
+    python3 "$SCRIPT_DIR/mge_context.py" --sample $s --species "${sp:-}" $args \
+      --flank-kb $FLANK_KB --unique-pct $UNIQUE_PCT --short-contig-bp $SHORT_CONTIG_BP \
+      --out-hits 18_context/${s}_gene_context.tsv \
+      --out-calls 18_context/${s}_calls.tsv \
+      || echo "WARNING: mge_context.py failed for $s"
+  done
+  for f in gene_context calls; do
+    first=$(ls 18_context/*_${f}.tsv 2>/dev/null | head -n 1)
+    [ -n "$first" ] || continue
+    { head -n 1 $first
+      for g in 18_context/*_${f}.tsv; do tail -n +2 $g; done; } > 18_context/all_${f}.tsv
+  done
+  # the headline numbers, per isolate
+  if [ -s 18_context/all_calls.tsv ]; then
+    echo
+    echo "AMR and virulence genes by origin (step 16):"
+    awk -F'\t' 'NR==1{for(i=1;i<=NF;i++) h[$i]=i; next}
+      $h["gene_type"]!="REPLICON" {n[$h["sample"]"\t"$h["call"]]++}
+      END{for (k in n) print k"\t"n[k]}' \
+      18_context/all_calls.tsv | sort | column -t -s $'\t'
+  fi
+else
+  if [ "$MGE" = yes ]; then
+    echo "WARNING: conda env 'mge' not found - step 16 (mobile elements) skipped"
+    echo "         create it with: conda env create -f envs/mge.yml && conda activate mge && mob_init"
+  else
+    echo "step 16 (mobile elements) switched off (MGE=$MGE)"
+  fi
+fi
+
+
 # ---- 15) Summary table ------------------------------------------------------
 mkdir -p results
 S=results/summary.tsv
-printf "sample\tcontigs\tassembly_bp\tgtdb_species\tani_to_species_rep\tclosest_strain\tclosest_ani\tclosest_af_sample\tsnps_to_closest\tresfinder_genes\tcard_genes\tcard_genes_also_in_relatives\tvfdb_genes\tstrain_specific_bp\tplasmid_replicons\tamrfinder_organism\tamrfinder_amr_genes\tamrfinder_point_mutations\tsccmec_type\tbiofilm_genes_present\tbiofilm_genes_absent\n" > $S
+printf "sample\tcontigs\tassembly_bp\tgtdb_species\tani_to_species_rep\tclosest_strain\tclosest_ani\tclosest_af_sample\tsnps_to_closest\tresfinder_genes\tcard_genes\tcard_genes_also_in_relatives\tvfdb_genes\tstrain_specific_bp\tplasmid_replicons\tamrfinder_organism\tamrfinder_amr_genes\tamrfinder_point_mutations\tsccmec_type\tbiofilm_genes_present\tbiofilm_genes_absent\tplasmid_replicons_strict\tplasmid_contigs_bp\tprophages\tintegrons\tis_elements\tacquired_amr_genes\tcore_amr_genes\tacquired_virulence_genes\tundetermined_genes\n" > $S
 for s in $SAMPLES; do
   c=03_assembly/$s/contigs.fa
   ncontig=$( [ -s $c ] && grep -c ">" $c || echo NA)
@@ -591,10 +787,32 @@ for s in $SAMPLES; do
     bpres=$(awk -F'\t' 'NR>1 && $2==1 {print $1}' 16_biofilm/$s.tsv | paste -sd,)
     babs=$(awk -F'\t' 'NR>1 && $2==0 {print $1}' 16_biofilm/$s.tsv | paste -sd,)
   fi
-  printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
+  # step 16: mobile elements and the core/acquired call
+  plas_s=NA; plas_bp=NA; nproph=NA; ninteg=NA; nis=NA
+  acq=NA; core=NA; acqvf=NA; undet=NA
+  M=17_mge/$s
+  [ -e $M/plasmidfinder_strict.tab ] && plas_s=$(tail -n +2 $M/plasmidfinder_strict.tab 2>/dev/null | cut -f6 | sort -u | paste -sd, )
+  [ -s $M/mob/contig_report.txt ] && plas_bp=$(awk -F'\t' 'NR==1{for(i=1;i<=NF;i++) h[$i]=i; next}
+      $h["molecule_type"]=="plasmid" {t+=$h["size"]} END{print t+0}' $M/mob/contig_report.txt)
+  [ -e $M/phispy/prophage_coordinates.tsv ] && nproph=$(grep -cv '^$' $M/phispy/prophage_coordinates.tsv 2>/dev/null || echo 0)
+  [ -e $M/integrons.tsv ] && ninteg=$(awk -F'\t' 'NR>1 && $1!="" {print $1}' $M/integrons.tsv 2>/dev/null | sort -u | wc -l)
+  [ -e $M/isescan.tsv ] && nis=$(tail -n +2 $M/isescan.tsv 2>/dev/null | grep -c . || echo 0)
+  C=18_context/${s}_calls.tsv
+  if [ -s $C ]; then
+    callgenes () { awk -F'\t' -v t="$1" -v c="$2" 'NR==1{for(i=1;i<=NF;i++) h[$i]=i; next}
+        $h["gene_type"]~t && $h["call"]==c {print $h["gene"]}' $C | sort -u | paste -sd, ; }
+    acq=$(callgenes '^(AMR|STRESS)$' acquired)
+    core=$(callgenes '^(AMR|STRESS)$' core)
+    acqvf=$(callgenes '^VIRULENCE$' acquired)
+    undet=$(awk -F'\t' 'NR==1{for(i=1;i<=NF;i++) h[$i]=i; next}
+        $h["gene_type"]!="REPLICON" && $h["call"]=="undetermined" {print $h["gene"]}' $C | sort -u | paste -sd, )
+  fi
+  printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
     $s $ncontig $bp "$sp" "${rep_ani:-NA}" $acc $ani $afq "${snps:-NA}" \
     "${res:--}" "${card:--}" "${shared#,}" "${vf:--}" "${ubp:-NA}" \
-    "${plas:--}" "${org:-none}" "$amr" "$pm" "${scc:-NA}" "${bpres:--}" "${babs:--}" >> $S
+    "${plas:--}" "${org:-none}" "$amr" "$pm" "${scc:-NA}" "${bpres:--}" "${babs:--}" \
+    "${plas_s:--}" "${plas_bp:-NA}" "${nproph:-NA}" "${ninteg:-NA}" "${nis:-NA}" \
+    "${acq:--}" "${core:--}" "${acqvf:--}" "${undet:--}" >> $S
 done
 
 echo

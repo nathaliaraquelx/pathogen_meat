@@ -1,0 +1,13 @@
+# Step 16: mobile genetic elements. Unpinned: for the exact versions of a
+# published run see versions/mge.yml in that run's output folder.
+#
+#   conda env create -f envs/mge.yml
+#   conda activate mge
+#   mob_init                              # MOB-suite database (a few GB)
+#   macsydata install CONJScan            # only needed when CONJSCAN=yes
+#
+# mob_init downloads from figshare/Zenodo, macsydata from GitHub, so both need
+# internet access. Without this environment step 16 is skipped with a warning.
+name: mge
+channels: [conda-forge, bioconda]
+dependencies: [mob_suite, phispy, isescan, integron_finder, macsyfinder, blast, hmmer, infernal, python>=3.8]
