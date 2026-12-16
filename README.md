@@ -19,7 +19,7 @@ This repository holds the code only. Raw reads and results will be deposited sep
 | 9 | Species identification | GTDB-Tk |
 | 9a | AMR genes (all samples) and point mutations (species AMRFinderPlus supports, from GTDB-Tk) | AMRFinderPlus |
 | 9b | SCCmec typing (all samples) | staphopia-sccmec |
-| 9c | Biofilm genes, all samples (gene lists for *Salmonella*, *Staphylococcus* — regulators, the *ica* operon and the MSCRAMM adhesins *fnbA/fnbB*, *clfA/clfB*, *cna*, *bbp*, *fbe* — and *Proteus*; all lists for other genera) | Prokka annotation + VFDB |
+| 9c | Biofilm genes, all samples (gene lists for *Salmonella*, *Staphylococcus* — regulators, the *ica* operon, the MSCRAMM adhesins *fnbA/fnbB*, *clfA/clfB*, *cna*, *bbp*, *fbe*, and the surface-protein genes *srtA*, *atl*, *ebpS*, *fbp*, *cbp* — and *Proteus*; all lists for other genera). Also writes where each gene sits, so step 16 can call it core or acquired | Prokka annotation + VFDB |
 | 10 | Closest public strains (top N per sample) | NCBI datasets, skani |
 | 11 | SNPs against each of the top N strains | snippy |
 | 12 | Intrinsic vs acquired check: CARD on the top N strains | ABRicate |
@@ -132,7 +132,7 @@ All under `OUT`:
 | `17_mge/` | 16 | Per sample: `mob/contig_report.txt` (plasmid or chromosome per contig, replicon, relaxase, MPF, *oriT*, mobility), `phispy/` (prophages), `isescan.tsv`, `integrons.tsv`, `conjscan.tsv`, `plasmidfinder_strict.tab` |
 | `18_context/` | 16 | `SAMPLE_gene_context.tsv` (every gene hit with its element context), `SAMPLE_calls.tsv` (core / acquired / undetermined per gene, with the evidence), and both pooled as `all_*.tsv` |
 | `15_sccmec/` | 9b | SCCmec typing |
-| `16_biofilm/` | 9c | biofilm gene tables and per-species presence/absence matrix |
+| `16_biofilm/` | 9c | biofilm gene tables, per-species presence/absence matrix, and `SAMPLE.loci.tsv` (contig and position of each gene found) |
 | `versions/` | start | conda environment exports and database versions used for this run |
 
 Folder numbers do not always match step numbers, because steps were added later; the Step column gives the step. Step 11 has no folder of its own: its output is inside `10_closest/`.

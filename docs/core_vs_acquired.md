@@ -38,6 +38,15 @@ environment it is skipped with a warning.
 
 ## What it produces
 
+The genes step 9c finds by name in the Prokka annotation — the biofilm
+regulators, the *ica* operon and the adhesins, including *srtA*, *atl*, *ebpS*,
+*fbp* and *cbp* — are in no ABRicate database, so step 12b cannot check them
+gene by gene against the relatives. For those the DNA around the gene decides:
+on a long chromosomal contig that aligns at least `CORE_PCT` (90%) to the
+closest relatives the gene is called core at moderate confidence, and anything
+on a plasmid, in a prophage or on a strain-specific contig is called acquired as
+usual.
+
 - `18_context/SAMPLE_gene_context.tsv` — one row per gene hit: contig, position,
   contig length, distance to the contig end, plasmid or chromosome, plasmid
   cluster and replicon, relaxase, MPF type, *oriT*, predicted mobility, nearest
@@ -140,6 +149,8 @@ This table is what the literature predicts for the genes already reported in
 | *selX* | IPB4 | chromosomal, present in nearly all *S. aureus* | core |
 | *scn*, *chp*, *sak* | *S. aureus* isolates, if present | φSa3 prophage | acquired |
 | capsule, *isd*, haemolysins, *clfA/B*, *fnbA/B*, *spa*, *ica* operon | *S. aureus* isolates | chromosome | core |
+| *srtA*, *atl*/*atlE*, *ebpS* | all staphylococci | chromosome | core |
+| *fbp* (Efb/Fib, FbpA-type), *cbp* (collagen-binding) | staphylococci, where present | *fbp*/*efb* is chromosomal in *S. aureus*; a plasmid or prophage hit in a CoNS would be the interesting result | to be decided |
 | Col(pHAD28), Col440II, IncR | IPB4, IPB5, IPB8 | none: short partial hits to Enterobacterales rep regions | likely false positive |
 
 A useful cross-check that needs no new tool: *S. warneri* IPB6, IPB7 and IPB47

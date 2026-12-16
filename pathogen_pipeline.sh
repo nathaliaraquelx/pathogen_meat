@@ -80,6 +80,9 @@ MGE=${MGE:-yes}
 CONJSCAN=${CONJSCAN:-yes}               # needs the CONJscan models (see envs/mge.yml)
 FLANK_KB=${FLANK_KB:-10}                # an IS this close to a gene counts as flanking
 SHORT_CONTIG_BP=${SHORT_CONTIG_BP:-20000}   # shorter contigs cannot show the context
+CORE_PCT=${CORE_PCT:-90}                # chromosomal contig this well shared with
+                                        # the relatives = core, for the genes no
+                                        # ABRicate database covers (step 9c names)
 # PlasmidFinder thresholds for the second, strict replicon call in step 16e.
 # ABRicate's own defaults are 80% identity and 0% coverage, so a short partial
 # rep hit passes step 8; here a replicon must also be nearly full length.
@@ -363,9 +366,23 @@ fi
 # Prokka gene name catches them (fnbA/fnbB are called fnbpA/fnbpB by some
 # annotations). Fbe/SdrG, the fibrinogen-binding MSCRAMM of S. epidermidis and
 # other CoNS, is listed as a row of its own rather than as an alias.
+# The surface-protein machinery and the remaining adhesins are listed too:
+#   srtA  sortase A, which anchors every LPXTG MSCRAMM (clfA/B, fnbA/B, cna,
+#         sdrC/D/E) to the wall; without it none of them is displayed, so it is
+#         the one gene whose absence would explain an adhesin-negative biofilm
+#   atl   the major autolysin (atlE in S. epidermidis, atlC in S. caprae),
+#         which releases the eDNA of the early biofilm
+#   ebpS  elastin-binding protein S, a non-covalently attached surface protein
+#   fbp   fibrinogen-binding protein; the name is used for both Efb/Fib and for
+#         the FbpA-type proteins, so all four names are searched as one row
+#   cbp   collagen-binding protein; in S. aureus the collagen adhesin is cna
+#         (its own row above), so this row catches the cbp/cnaB-named CoNS
+#         homologues instead
+# A row is one gene whatever its name: when Prokka uses one of the aliases the
+# row is still reported under the first name in the list.
 # Proteus: MR/P, UCA, PMF and ATF fimbriae, swarming regulators, urease, ZapA.
 BIOFILM_Salmonella="csgA csgB csgD adrA|dgcC bcsA bcsB bcsC bcsZ ompR rpoS bapA luxS pfs|mtnN"
-BIOFILM_Staphylococcus="sarA agrA agrB agrC agrD sigB cidA lrgA icaA icaD icaB icaC icaR bap bhp aap embp|ebh atl|atlE fnbA|fnbpA fnbB|fnbpB clfA clfB cna bbp fbe|sdrG"
+BIOFILM_Staphylococcus="sarA agrA agrB agrC agrD sigB cidA lrgA icaA icaD icaB icaC icaR bap bhp aap embp|ebh atl|atlE|atlC fnbA|fnbpA fnbB|fnbpB clfA clfB cna bbp fbe|sdrG srtA|srtA1 ebpS fbp|fbpA|fib|efb cbp|cbpA|cnaB"
 BIOFILM_Proteus="mrpA ucaA pmfA atfA flhD flhC rsmA rcsB luxS ureC zapA"
 BIOFILM_Other="$BIOFILM_Salmonella $BIOFILM_Staphylococcus mrpA ucaA pmfA atfA flhD flhC rsmA rcsB ureC zapA"
 mkdir -p 16_biofilm
@@ -400,6 +417,22 @@ for s in $ASSEMBLED; do
         print name "\t" pres "\t" (found[i]=="" ? "-" : found[i]) "\t" (vfhit ? "yes" : "no")
       }
     }' 06_annotation/$s/$s.gff > 16_biofilm/$s.tsv
+
+  # where each of those genes sits, so step 16 can say whether it is part of the
+  # chromosome or came in on a mobile element (srtA, atl and ebpS are expected
+  # to be chromosomal; a hit on a plasmid or in a prophage is the interesting case)
+  awk -F'\t' -v targets="${!targets}" 'BEGIN { OFS="\t"
+      n=split(targets, t, " "); print "gene","contig","start","end","locus_tag" }
+    /^##FASTA/ { exit }
+    $3=="CDS" {
+      g=""; if (match($9, /(^|;)gene=[^;]*/)) { g=substr($9, RSTART, RLENGTH); sub(/.*gene=/, "", g); sub(/_[0-9]+$/, "", g) }
+      if (g=="") next
+      lt=$9; sub(/.*locus_tag=/, "", lt); sub(/;.*/, "", lt)
+      for (i=1; i<=n; i++) {
+        k=split(t[i], al, "|")
+        for (j=1; j<=k; j++) if (g==al[j]) { print al[1], $1, $4, $5, lt; break }
+      }
+    }' 06_annotation/$s/$s.gff > 16_biofilm/$s.loci.tsv
 done
 # one presence/absence matrix per species: rows = samples, columns = genes
 rm -f 16_biofilm/biofilm_matrix_*.tsv
@@ -710,17 +743,23 @@ if [ "$MGE" = yes ] && conda activate mge 2>/dev/null; then
     [ -s 12_accessory/$s/contig_uniqueness.tsv ] && args="$args --contig-uniqueness 12_accessory/$s/contig_uniqueness.tsv"
     [ -s 10_closest/$s/relatives_genes.tsv ]     && args="$args --relatives-genes 10_closest/$s/relatives_genes.tsv"
     [ -s 15_sccmec/$s.tsv ]                 && args="$args --sccmec 15_sccmec/$s.tsv"
+    [ -s 16_biofilm/$s.loci.tsv ]           && args="$args --gene-table BIOFILM=16_biofilm/$s.loci.tsv"
     python3 "$SCRIPT_DIR/mge_context.py" --sample $s --species "${sp:-}" $args \
       --flank-kb $FLANK_KB --unique-pct $UNIQUE_PCT --short-contig-bp $SHORT_CONTIG_BP \
+      --core-pct $CORE_PCT \
       --out-hits 18_context/${s}_gene_context.tsv \
       --out-calls 18_context/${s}_calls.tsv \
       || echo "WARNING: mge_context.py failed for $s"
   done
   for f in gene_context calls; do
-    first=$(ls 18_context/*_${f}.tsv 2>/dev/null | head -n 1)
-    [ -n "$first" ] || continue
-    { head -n 1 $first
-      for g in 18_context/*_${f}.tsv; do tail -n +2 $g; done; } > 18_context/all_${f}.tsv
+    # only the per-sample tables: all_${f}.tsv matches the same pattern, and
+    # reading it while writing it would grow it without end
+    per_sample=$(for g in 18_context/*_${f}.tsv; do
+      [ "$g" = "18_context/all_${f}.tsv" ] || [ ! -e "$g" ] || echo "$g"; done)
+    [ -n "$per_sample" ] || continue
+    { head -n 1 $(echo "$per_sample" | head -n 1)
+      for g in $per_sample; do tail -n +2 $g; done; } > 18_context/all_${f}.tsv.tmp \
+      && mv 18_context/all_${f}.tsv.tmp 18_context/all_${f}.tsv
   done
   # the headline numbers, per isolate
   if [ -s 18_context/all_calls.tsv ]; then
@@ -744,7 +783,7 @@ fi
 # ---- 15) Summary table ------------------------------------------------------
 mkdir -p results
 S=results/summary.tsv
-printf "sample\tcontigs\tassembly_bp\tgtdb_species\tani_to_species_rep\tclosest_strain\tclosest_ani\tclosest_af_sample\tsnps_to_closest\tresfinder_genes\tcard_genes\tcard_genes_also_in_relatives\tvfdb_genes\tstrain_specific_bp\tplasmid_replicons\tamrfinder_organism\tamrfinder_amr_genes\tamrfinder_point_mutations\tsccmec_type\tbiofilm_genes_present\tbiofilm_genes_absent\tplasmid_replicons_strict\tplasmid_contigs_bp\tprophages\tintegrons\tis_elements\tacquired_amr_genes\tcore_amr_genes\tacquired_virulence_genes\tundetermined_genes\n" > $S
+printf "sample\tcontigs\tassembly_bp\tgtdb_species\tani_to_species_rep\tclosest_strain\tclosest_ani\tclosest_af_sample\tsnps_to_closest\tresfinder_genes\tcard_genes\tcard_genes_also_in_relatives\tvfdb_genes\tstrain_specific_bp\tplasmid_replicons\tamrfinder_organism\tamrfinder_amr_genes\tamrfinder_point_mutations\tsccmec_type\tbiofilm_genes_present\tbiofilm_genes_absent\tplasmid_replicons_strict\tplasmid_contigs_bp\tprophages\tintegrons\tis_elements\tacquired_amr_genes\tcore_amr_genes\tacquired_virulence_genes\tacquired_biofilm_genes\tundetermined_genes\n" > $S
 for s in $SAMPLES; do
   c=03_assembly/$s/contigs.fa
   ncontig=$( [ -s $c ] && grep -c ">" $c || echo NA)
@@ -789,7 +828,7 @@ for s in $SAMPLES; do
   fi
   # step 16: mobile elements and the core/acquired call
   plas_s=NA; plas_bp=NA; nproph=NA; ninteg=NA; nis=NA
-  acq=NA; core=NA; acqvf=NA; undet=NA
+  acq=NA; core=NA; acqvf=NA; acqbf=NA; undet=NA
   M=17_mge/$s
   [ -e $M/plasmidfinder_strict.tab ] && plas_s=$(tail -n +2 $M/plasmidfinder_strict.tab 2>/dev/null | cut -f6 | sort -u | paste -sd, )
   [ -s $M/mob/contig_report.txt ] && plas_bp=$(awk -F'\t' 'NR==1{for(i=1;i<=NF;i++) h[$i]=i; next}
@@ -804,15 +843,16 @@ for s in $SAMPLES; do
     acq=$(callgenes '^(AMR|STRESS)$' acquired)
     core=$(callgenes '^(AMR|STRESS)$' core)
     acqvf=$(callgenes '^VIRULENCE$' acquired)
+    acqbf=$(callgenes '^BIOFILM$' acquired)
     undet=$(awk -F'\t' 'NR==1{for(i=1;i<=NF;i++) h[$i]=i; next}
-        $h["gene_type"]!="REPLICON" && $h["call"]=="undetermined" {print $h["gene"]}' $C | sort -u | paste -sd, )
+        $h["gene_type"]~/^(AMR|STRESS|VIRULENCE)$/ && $h["call"]=="undetermined" {print $h["gene"]}' $C | sort -u | paste -sd, )
   fi
-  printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
+  printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
     $s $ncontig $bp "$sp" "${rep_ani:-NA}" $acc $ani $afq "${snps:-NA}" \
     "${res:--}" "${card:--}" "${shared#,}" "${vf:--}" "${ubp:-NA}" \
     "${plas:--}" "${org:-none}" "$amr" "$pm" "${scc:-NA}" "${bpres:--}" "${babs:--}" \
     "${plas_s:--}" "${plas_bp:-NA}" "${nproph:-NA}" "${ninteg:-NA}" "${nis:-NA}" \
-    "${acq:--}" "${core:--}" "${acqvf:--}" "${undet:--}" >> $S
+    "${acq:--}" "${core:--}" "${acqvf:--}" "${acqbf:--}" "${undet:--}" >> $S
 done
 
 echo

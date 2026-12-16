@@ -154,6 +154,22 @@ def abricate_hits(path, db):
     return hits
 
 
+def gene_table_hits(path, gene_type="BIOFILM", db="prokka"):
+    """A plain gene, contig, start, end table, as step 9c writes for the biofilm
+    and adhesin genes it finds by name in the Prokka annotation."""
+    hits = []
+    for r in read_tsv(path):
+        gene = pick(r, "gene")
+        seq = contig_id(pick(r, "contig", "seqid", "sequence"))
+        if not gene or not seq:
+            continue
+        st, en = span(pick(r, "start"), pick(r, "end"))
+        hits.append({"gene": gene, "source_db": db, "contig": seq, "start": st,
+                     "end": en, "pct_id": "", "pct_cov": "",
+                     "gene_type": gene_type, "product": pick(r, "locus_tag")})
+    return hits
+
+
 def amrfinder_hits(path):
     hits = []
     for r in read_tsv(path):
@@ -378,6 +394,14 @@ def classify(hit, ctx, args):
         return ("core", "high", ev)
     if rel_known and n_with == n_rel:
         return ("core", "moderate", ev)
+    # Genes found by name in the Prokka annotation (step 9c) are in no ABRicate
+    # database, so the per-gene relatives check of step 12b cannot cover them.
+    # For those the DNA around the gene decides: a gene on a long chromosomal
+    # contig that aligns almost end to end to the closest relatives sits in DNA
+    # the species shares, which is what core means.
+    if (mol != "plasmid" and not short_contig and pct_rel is not None
+            and pct_rel >= args.core_pct):
+        return ("core", "moderate", ev)
     return ("undetermined", "low", ev)
 
 
@@ -425,6 +449,9 @@ def main():
     p.add_argument("--abricate", action="append", default=[],
                    metavar="DB=FILE", help="ABRicate table, e.g. resfinder=08_safety/S/resfinder.tab")
     p.add_argument("--amrfinder")
+    p.add_argument("--gene-table", action="append", default=[],
+                   metavar="TYPE=FILE",
+                   help="gene/contig/start/end table, e.g. BIOFILM=16_biofilm/S.loci.tsv")
     p.add_argument("--mob-contig-report")
     p.add_argument("--phispy")
     p.add_argument("--isescan")
@@ -437,6 +464,10 @@ def main():
                    help="an IS this far from a gene counts as flanking (default 10)")
     p.add_argument("--unique-pct", type=float, default=50.0,
                    help="contig is strain-specific below this %% in relatives (default 50)")
+    p.add_argument("--core-pct", type=float, default=90.0,
+                   help="a gene on a chromosomal contig at least this %% present "
+                        "in the relatives counts as core when no per-gene "
+                        "relatives data exists (default 90)")
     p.add_argument("--short-contig-bp", type=float, default=20000.0,
                    help="below this the contig is too short to judge context (default 20000)")
     p.add_argument("--out-hits", required=True)
@@ -451,6 +482,11 @@ def main():
         hits += abricate_hits(path, db)
     if args.amrfinder:
         hits += amrfinder_hits(args.amrfinder)
+    for spec in args.gene_table:
+        if "=" not in spec:
+            sys.exit("--gene-table needs TYPE=FILE, got %r" % spec)
+        gtype, path = spec.split("=", 1)
+        hits += gene_table_hits(path, gene_type=gtype.upper())
 
     mob = load_mob(args.mob_contig_report)
     prophages = load_regions_phispy(args.phispy)
